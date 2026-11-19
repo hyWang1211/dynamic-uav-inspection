@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dynamic-wind-farm-uav"
+version = "3.0.0"
+description = "Hierarchical autoregressive pointer policy for dynamic multi-UAV wind-farm inspection"
+requires-python = ">=3.10"
+dependencies = [
+  "numpy>=1.24",
+  "PyYAML>=6.0",
+  "tqdm>=4.66",
+  "matplotlib>=3.7",
+  "torch>=2.2",
+  "tensorboard>=2.14",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8.0"]
+
+[tool.setuptools.packages.find]
+include = ["dynamic_uav*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+

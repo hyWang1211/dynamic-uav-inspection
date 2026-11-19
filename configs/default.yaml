@@ -1,0 +1,67 @@
+physics:
+  # air_speed: 15.0
+  air_speed: 15.0
+  # max_wind_speed: 6.0
+  max_wind_speed: 8.0
+  # flight_power: 220.0
+  flight_power: 800.0
+  # hover_power: 180.0
+  hover_power: 750.0
+  # battery_capacity: 800000.0
+  battery_capacity: 1972800.0
+  normal_service_time: 120.0
+  emergency_service_time: 240.0
+  emergency_window: 600.0
+  # charge_time: 600.0
+  charge_time: 1800.0
+
+decision:
+  task_horizon_hours: 2.0 # 总任务时域 T_max（小时）
+  num_time_grids: 240 # 固定决策网格数 N_max；此时 delta_t=2*3600/240=30 秒
+  wait_slots: [1, 2, 4, 8, 16] #决定等待时间槽位
+  alert_horizon_ratio: 0.7 #决定告警期截止时刻 H
+  lateness_weight: 2.0 #决定延迟惩罚权重
+  field_wait_weight: 0.1 # 仅惩罚 UAV 在风机处主动选择 W 的悬停等待
+
+instance:
+  # 同一实验中的实体数量固定，便于向量化环境和 GPU 批量编码。
+  num_turbines: 20
+  num_uavs: 4
+  layout: mixed #每次生成风机实例的时候使用不同的风机布局, uniform均匀，grid网格，clustered聚类
+  field_radius: 5000.0 #风机场半径5km
+  alert_probability: 0.35 #风机在每个回合告警的概率
+  mean_wind_speed: 3.0 #平均风速
+  mean_wind_direction_deg: 0.0 #平均风向（度）
+  wind_theta: 0.01 #风向的波动参数 OU 风过程的均值回归速率
+  wind_sigma: 0.35 #风速的波动参数 OU 风过程的随机扰动强度
+
+model:
+  embedding_dim: 128
+  num_heads: 4
+  encoder_layers: 3
+  decoder_layers: 2
+  dropout: 0.0
+  ff_multiplier: 4
+
+training:
+  seed: 7
+  device: auto
+  updates: 500 # PPO训练更新轮数
+  rollout_episodes: 64 # 同步并行环境数 B；一次收集形状为 [240, B]
+  ppo_epochs: 2 # 对当前收集的数据重复训练 2 遍
+  minibatch_size: 256 # 15360 条转移每个 epoch 为 60 个大批次，更适合 GPU
+  learning_rate: 0.0001
+  warmup_updates: 10
+  clip_epsilon: 0.2
+  gae_lambda: 0.95
+  value_coef: 0.7
+  entropy_coef: 0.02
+  max_grad_norm: 1.0
+  checkpoint_interval: 25
+  log_interval: 1
+  valuenorm_beta: 0.999
+
+evaluation:
+  episodes: 20
+  deterministic: true
+  plot_episodes: 3

@@ -1,0 +1,56 @@
+# 仅用于快速验证安装、GPU、环境和 PPO 管线；正式实验使用 default.yaml。
+physics:
+  air_speed: 10.0
+  max_wind_speed: 2.0
+  flight_power: 5.0
+  hover_power: 3.0
+  battery_capacity: 20000.0
+  normal_service_time: 2.0
+  emergency_service_time: 4.0
+  emergency_window: 8.0
+  charge_time: 3.0
+decision:
+  task_horizon_hours: 0.0416666667 # 150 秒，仅用于快速验证
+  num_time_grids: 30
+  wait_slots: [1, 2, 4, 8, 16]
+  alert_horizon_ratio: 0.7
+  lateness_weight: 2.0
+  field_wait_weight: 0.1
+instance:
+  num_turbines: 4
+  num_uavs: 2
+  layout: uniform
+  field_radius: 200.0
+  alert_probability: 0.4
+  mean_wind_speed: 1.0
+  mean_wind_direction_deg: 0.0
+  wind_theta: 0.01
+  wind_sigma: 0.05
+model:
+  embedding_dim: 32
+  num_heads: 4
+  encoder_layers: 1
+  decoder_layers: 1
+  dropout: 0.0
+  ff_multiplier: 2
+training:
+  seed: 7
+  device: auto
+  updates: 1
+  rollout_episodes: 2
+  ppo_epochs: 1
+  minibatch_size: 16
+  learning_rate: 0.0001
+  warmup_updates: 1
+  clip_epsilon: 0.2
+  gae_lambda: 0.95
+  value_coef: 0.7
+  entropy_coef: 0.02
+  max_grad_norm: 1.0
+  checkpoint_interval: 1
+  log_interval: 1
+  valuenorm_beta: 0.999
+evaluation:
+  episodes: 2
+  deterministic: true
+  plot_episodes: 1
