@@ -36,6 +36,10 @@ class DecisionConfig:
     wait_slots: tuple[int, ...] = (1, 2, 4, 8, 16)
     alert_horizon_ratio: float = 0.7
     lateness_weight: float = 2.0
+    # 常规任务从回合开始到“首次服务开始或升级为紧急任务”为止的累计
+    # 等待时间权重。该项让策略为推迟常规任务付出代价，避免机巢等待
+    # 在告警期内成为完全免费的退化策略。
+    normal_delay_weight: float = 0.05
     # Only active W actions issued away from the nest use this cost. Waiting
     # at the nest and unavoidable passive hovering are deliberately excluded.
     field_wait_weight: float = 0.1
@@ -117,8 +121,17 @@ class ExperimentConfig:
             raise ValueError("alert_horizon_ratio 必须位于 (0, 1] 内。")
         if not d.wait_slots or any(r <= 0 for r in d.wait_slots):
             raise ValueError("全部等待槽数必须为正。")
-        if d.lateness_weight < 0 or d.field_wait_weight < 0:
-            raise ValueError("lateness_weight 和 field_wait_weight 不能为负数。")
+        if any(
+            weight < 0
+            for weight in (
+                d.lateness_weight,
+                d.normal_delay_weight,
+                d.field_wait_weight,
+            )
+        ):
+            raise ValueError(
+                "lateness_weight、normal_delay_weight 和 field_wait_weight 不能为负数。"
+            )
         if tuple(sorted(set(d.wait_slots))) != tuple(d.wait_slots):
             raise ValueError("wait_slots 必须严格递增且无重复。")
         if i.num_turbines <= 0 or i.num_uavs <= 0:

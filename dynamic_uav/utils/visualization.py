@@ -253,7 +253,8 @@ def plot_grid_snapshot(
         f"Locked         {status_counts[TurbineStatus.LOCKED]:7d}\n"
         f"Servicing      {status_counts[TurbineStatus.SERVICING]:7d}\n"
         f"Completed      {status_counts[TurbineStatus.COMPLETED]:7d}\n"
-        f"Lateness       {env._lateness_at(time):7.1f} s"
+        f"Lateness       {env._lateness_at(time):7.1f} s\n"
+        f"Normal delay   {env._normal_delay_at(time):7.1f} turbine-s"
     )
     panel.text(0.04, 0.655, task_text, transform=panel.transAxes,
                va="top", fontsize=9.4, family="monospace", linespacing=1.45,
@@ -337,6 +338,7 @@ def plot_routes(env: WindFarmEnv, output: str | Path, title: str = "UAV routes")
     axis.set_title(
         f"{title}\ntravel={metrics['total_travel_time']:.1f}, "
         f"field wait={metrics['total_active_field_wait_time']:.1f}, "
+        f"normal delay={metrics['total_normal_delay']:.1f}, "
         f"lateness={metrics['total_lateness']:.1f}, objective={metrics['objective']:.1f}"
     )
     axis.set_xlabel("x (m)")

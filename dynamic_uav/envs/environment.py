@@ -565,6 +565,33 @@ class WindFarmEnv:
             total += max(0.0, endpoint - turbine.deadline)
         return total
 
+    def _normal_delay_at(self, time: float) -> float:
+        """返回截至 ``time`` 的常规任务累计等待量（单位：风机·秒）。
+
+        每台风机的常规任务都在回合开始时释放。它的等待计时在以下两个
+        事件中较早发生的一个时刻停止：
+
+        1. UAV 到达并首次开始服务该风机；
+        2. 风机产生告警，原常规任务转为紧急任务。
+
+        因此，正在飞往常规风机的航段仍会累计正常的响应等待；告警发生后
+        则由紧急迟到项接管，不再继续累计常规等待。这里直接使用连续事件
+        时刻，所以服务或告警发生在网格内部时只累计到真实事件时刻。
+
+        ``alert_time`` 虽然在实例生成时已经采样，但取 ``min(time, ...)``
+        保证未来告警不会影响当前数值，也不会向策略观测泄漏未来信息。
+        """
+        total = 0.0
+        for turbine in self.turbines:
+            service_start = (
+                math.inf
+                if turbine.normal_service_start is None
+                else turbine.normal_service_start
+            )
+            stop_time = min(time, turbine.alert_time, service_start)
+            total += max(0.0, stop_time)
+        return total
+
     def _unfinished_task_count(self) -> int:
         return sum(t.status != TurbineStatus.COMPLETED for t in self.turbines)
 
@@ -596,6 +623,7 @@ class WindFarmEnv:
     def step(self, actions: Sequence[Action]) -> Tuple[Optional[Observation], float, bool, Dict[str, float | bool]]:
         observation = self._last_observation if self._last_observation is not None else self.observe()
         old_lateness = self._lateness_at(self.time)
+        old_normal_delay = self._normal_delay_at(self.time)
         travel_increment, active_field_wait_increment = self._validate_and_dispatch(observation, actions)
         active_count = int(observation.decision_mask.sum())
         if active_count > 0:
@@ -606,10 +634,13 @@ class WindFarmEnv:
 
         terminated, truncated = self._advance_one_grid()
         new_lateness = self._lateness_at(self.time)
+        new_normal_delay = self._normal_delay_at(self.time)
         lateness_increment = new_lateness - old_lateness
+        normal_delay_increment = new_normal_delay - old_normal_delay
         reward = -(
             travel_increment
             + self.d.lateness_weight * lateness_increment
+            + self.d.normal_delay_weight * normal_delay_increment
             + self.d.field_wait_weight * active_field_wait_increment
         ) / self.instance.tau_bar
         if truncated:
@@ -633,15 +664,18 @@ class WindFarmEnv:
             "travel_increment": travel_increment,
             "active_field_wait_increment": active_field_wait_increment,
             "lateness_increment": lateness_increment,
+            "normal_delay_increment": normal_delay_increment,
             "time": self.time,
         }
         return self._last_observation, reward, done, info
 
     def metrics(self) -> Dict[str, float | bool]:
         lateness = self._lateness_at(self.time)
+        normal_delay = self._normal_delay_at(self.time)
         objective = (
             self.total_travel_time
             + self.d.lateness_weight * lateness
+            + self.d.normal_delay_weight * normal_delay
             + self.d.field_wait_weight * self.total_active_field_wait_time
         )
         return {
@@ -651,6 +685,7 @@ class WindFarmEnv:
             "total_travel_time": self.total_travel_time,
             "total_active_field_wait_time": self.total_active_field_wait_time,
             "total_lateness": lateness,
+            "total_normal_delay": normal_delay,
             "objective": objective,
             "reward": self.episode_reward,
             "decisions": float(self.decision_count),

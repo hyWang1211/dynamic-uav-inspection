@@ -133,6 +133,7 @@ def main() -> None:
             "total_travel_time",
             "total_active_field_wait_time",
             "total_lateness",
+            "total_normal_delay",
             "objective",
             "reward",
             "joint_decision_rate",

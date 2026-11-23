@@ -119,6 +119,7 @@ class EpisodeMetrics:
     total_travel_time: float
     total_active_field_wait_time: float
     total_lateness: float
+    total_normal_delay: float
     objective: float
     reward: float
     decisions: int

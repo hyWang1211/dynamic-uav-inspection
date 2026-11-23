@@ -21,6 +21,9 @@ decision:
   wait_slots: [1, 2, 4, 8, 16] #决定等待时间槽位
   alert_horizon_ratio: 0.7 #决定告警期截止时刻 H
   lateness_weight: 2.0 #决定延迟惩罚权重
+  # 常规任务累计等待权重：任务每延迟一秒开始服务都会产生代价；
+  # 若任务先升级为紧急任务，则从真实告警时刻起停止累计该项。
+  normal_delay_weight: 0.05
   field_wait_weight: 0.1 # 仅惩罚 UAV 在风机处主动选择 W 的悬停等待
 
 instance:

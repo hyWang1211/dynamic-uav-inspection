@@ -125,6 +125,8 @@ def test_wait_reopens_after_previous_uav_locks_last_target(tiny_config):
 def test_only_active_wait_away_from_nest_is_penalized(tiny_config):
     """机巢 W 不计等待成本；风机处 W 按“槽数 * delta_t”一次性计入。"""
     tiny_config.decision.field_wait_weight = 0.25
+    # 本测试只隔离验证场外主动等待项；常规任务延迟由下一个测试单独验证。
+    tiny_config.decision.normal_delay_weight = 0.0
     instance = WindFarmInstance(
         turbine_positions=np.array([[50.0, 0.0]]),
         nest_position=np.zeros(2),
@@ -160,6 +162,39 @@ def test_only_active_wait_away_from_nest_is_penalized(tiny_config):
     assert field_info["active_field_wait_increment"] == expected_wait
     assert field_env.metrics()["total_active_field_wait_time"] == expected_wait
     assert np.isclose(field_reward, expected_reward)
+
+
+def test_normal_delay_penalizes_free_nest_wait_and_stops_at_alert(tiny_config):
+    """机巢等待虽不计场外悬停，但未响应常规任务仍应产生累计延迟成本。"""
+    tiny_config.decision.normal_delay_weight = 0.2
+    tiny_config.decision.field_wait_weight = 0.0
+    instance = WindFarmInstance(
+        turbine_positions=np.array([[50.0, 0.0]]),
+        nest_position=np.zeros(2),
+        num_uavs=1,
+        tau_bar=5.0,
+        delta_t=5.0,
+        time_horizon=50.0,
+        alert_horizon=40.0,
+        max_grid=10,
+        # 告警在网格内部的 t=2 发生，常规等待只能累计 2 秒，而不是整格 5 秒。
+        alert_times=np.array([2.0]),
+        expected_wind=np.zeros(2),
+        wind_series=np.zeros((13, 2)),
+        seed=92,
+    )
+    env = WindFarmEnv(instance, tiny_config)
+    env.reset()
+    _, reward, _, info = env.step([Action(0, ActionCategory.W, 1)])
+
+    expected_delay = 2.0
+    expected_reward = -(
+        tiny_config.decision.normal_delay_weight * expected_delay
+    ) / instance.tau_bar
+    assert info["active_field_wait_increment"] == 0.0
+    assert info["normal_delay_increment"] == expected_delay
+    assert env.metrics()["total_normal_delay"] == expected_delay
+    assert np.isclose(reward, expected_reward)
 
 
 def test_busy_uavs_are_forced_to_no_action(tiny_config):
