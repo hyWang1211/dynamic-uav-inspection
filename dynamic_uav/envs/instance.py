@@ -49,7 +49,22 @@ class WindFarmInstance:
         return copy.deepcopy(self)
 
 def _layout(rng: np.random.Generator, n: int, radius: float, kind: str) -> np.ndarray:
-    """生成均匀、簇状或近似网格布局，机巢位于原点。"""
+    """生成风机二维坐标，机巢固定在原点。
+
+    新实验统一使用 ``random``：每台风机独立地在半径为 ``radius`` 的
+    圆盘内按面积均匀采样。角度服从 ``U(0, 2π)``，半径使用
+    ``radius * sqrt(U(0, 1))``；平方根变换避免样本在圆心附近过密。
+
+    这里有意不设置风机之间的最小间距，也不执行拒绝采样。因此，每个
+    实例只由随机种子、风机数和风场半径决定，符合随机合成实例的设定。
+    旧布局分支暂时保留，仅用于读取和复现历史实验配置。
+    """
+    if kind == "random":
+        angle = rng.uniform(0.0, 2.0 * math.pi, n)
+        radial = radius * np.sqrt(rng.uniform(0.0, 1.0, n))
+        return np.column_stack((radial * np.cos(angle), radial * np.sin(angle)))
+
+    # 以下分支仅用于兼容旧的 config.json；新训练配置不再使用它们。
     if kind == "mixed":
         kind = rng.choice(["uniform", "clustered", "grid"]).item()
     if kind == "uniform":

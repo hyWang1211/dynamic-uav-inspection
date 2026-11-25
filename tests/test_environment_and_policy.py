@@ -24,6 +24,15 @@ def test_time_horizon_and_grid_count_are_fixed_across_instances(tiny_config):
         assert instance.alert_horizon == expected_alert_slots * expected_delta_t
         assert instance.max_grid == dc.num_time_grids
 
+        # random 布局直接在给定圆盘内采样，不会生成越过风场半径的坐标。
+        radii = np.linalg.norm(instance.turbine_positions, axis=1)
+        assert np.all(radii <= tiny_config.instance.field_radius)
+
+    # 不同实例种子必须生成不同坐标；相同种子则应完全可复现。
+    assert not np.array_equal(first.turbine_positions, second.turbine_positions)
+    repeated = generate_instance(tiny_config, seed=101)
+    assert np.array_equal(first.turbine_positions, repeated.turbine_positions)
+
 
 def test_v3_feature_dimensions(tiny_config):
     instance = generate_instance(tiny_config, seed=11)

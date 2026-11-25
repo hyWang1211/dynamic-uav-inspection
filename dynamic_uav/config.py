@@ -51,7 +51,8 @@ class InstanceConfig:
     # 回合随机采样规模。位置、告警和风仍然逐实例随机生成。
     num_turbines: int = 40
     num_uavs: int = 4
-    layout: str = "mixed"
+    # 新实例统一使用二维圆盘内的独立随机坐标；旧布局名仅为复现实验保留。
+    layout: str = "random"
     field_radius: float = 3_000.0
     alert_probability: float = 0.35
     mean_wind_speed: float = 3.0
@@ -136,6 +137,10 @@ class ExperimentConfig:
             raise ValueError("wait_slots 必须严格递增且无重复。")
         if i.num_turbines <= 0 or i.num_uavs <= 0:
             raise ValueError("num_turbines 与 num_uavs 必须为正。")
+        if i.layout not in {"random", "mixed", "uniform", "clustered", "grid"}:
+            raise ValueError(
+                "layout 必须为 random；mixed/uniform/clustered/grid 仅用于复现旧实验。"
+            )
         if m.embedding_dim % m.num_heads != 0:
             raise ValueError("embedding_dim 必须能被 num_heads 整除。")
         if t.rollout_episodes <= 0 or t.minibatch_size <= 0:

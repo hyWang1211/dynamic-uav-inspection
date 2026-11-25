@@ -30,7 +30,8 @@ instance:
   # 同一实验中的实体数量固定，便于向量化环境和 GPU 批量编码。
   num_turbines: 20
   num_uavs: 4
-  layout: mixed #每次生成风机实例的时候使用不同的风机布局, uniform均匀，grid网格，clustered聚类
+  # 每个实例在圆形风场内独立随机生成风机坐标，不设置风机间最小距离。
+  layout: random
   field_radius: 5000.0 #风机场半径5km
   alert_probability: 0.35 #风机在每个回合告警的概率
   mean_wind_speed: 3.0 #平均风速

@@ -21,7 +21,7 @@ def tiny_config() -> ExperimentConfig:
     cfg.decision.num_time_grids = 30
     cfg.instance.num_turbines = 4
     cfg.instance.num_uavs = 2
-    cfg.instance.layout = "uniform"
+    cfg.instance.layout = "random"
     cfg.instance.field_radius = 200.0
     cfg.instance.alert_probability = 0.5
     cfg.instance.mean_wind_speed = 1.0

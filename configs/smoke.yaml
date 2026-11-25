@@ -19,7 +19,7 @@ decision:
 instance:
   num_turbines: 4
   num_uavs: 2
-  layout: uniform
+  layout: random
   field_radius: 200.0
   alert_probability: 0.4
   mean_wind_speed: 1.0
