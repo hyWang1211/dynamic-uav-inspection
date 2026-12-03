@@ -4,7 +4,7 @@ import torch
 
 from dynamic_uav.envs import VectorWindFarmEnv, WindFarmEnv, generate_instance
 from dynamic_uav.envs.instance import WindFarmInstance
-from dynamic_uav.models import HierarchicalPointerPolicy
+from dynamic_uav.models import HierarchicalPointerPolicy, build_policy
 from dynamic_uav.training import PPOTrainer
 from dynamic_uav.types import Action, ActionCategory
 
@@ -97,9 +97,11 @@ def test_incremental_reward_telescopes_to_episode_objective(tiny_config):
     assert np.isclose(float(metrics["reward"]), expected, atol=1.0e-6)
 
 
-def test_wait_reopens_after_previous_uav_locks_last_target(tiny_config):
+@pytest.mark.parametrize("action_head", ["hierarchical", "flat"])
+def test_wait_reopens_after_previous_uav_locks_last_target(tiny_config, action_head):
     """告警期后，最后一个候选被前序 UAV 选走，后序机巢 UAV 仍有 W。"""
     tiny_config.model.dropout = 0.0
+    tiny_config.model.action_head = action_head
     instance = WindFarmInstance(
         turbine_positions=np.array([[50.0, 0.0]]),
         nest_position=np.zeros(2),
@@ -116,10 +118,13 @@ def test_wait_reopens_after_previous_uav_locks_last_target(tiny_config):
     )
     env = WindFarmEnv(instance, tiny_config)
     obs = env.reset()
-    policy = HierarchicalPointerPolicy(tiny_config).eval()
+    policy = build_policy(tiny_config).eval()
     forced = [Action(0, ActionCategory.N, 0), Action(1, ActionCategory.W, 1)]
     with torch.no_grad():
         result = policy.evaluate_actions(obs, forced)
+        invalid = [Action(0, ActionCategory.N, 0), Action(1, ActionCategory.N, 0)]
+        with pytest.raises(ValueError, match="不合法"):
+            policy.evaluate_actions(obs, invalid)
     assert np.isfinite(float(result.log_prob))
     env.step(forced)
     # 第一架 UAV 仍能处理目标；第二架 UAV 已开始一格等待。
@@ -206,7 +211,8 @@ def test_normal_delay_penalizes_free_nest_wait_and_stops_at_alert(tiny_config):
     assert np.isclose(reward, expected_reward)
 
 
-def test_busy_uavs_are_forced_to_no_action(tiny_config):
+@pytest.mark.parametrize("action_head", ["hierarchical", "flat"])
+def test_busy_uavs_are_forced_to_no_action(tiny_config, action_head):
     """忙碌 UAV 的占位动作必须唯一、零 log-prob，且不能改变原承诺。"""
     instance = generate_instance(tiny_config, seed=123)
     env = WindFarmEnv(instance, tiny_config)
@@ -220,7 +226,8 @@ def test_busy_uavs_are_forced_to_no_action(tiny_config):
     assert not done
     assert not next_observation.decision_mask.any()
 
-    policy = HierarchicalPointerPolicy(tiny_config).eval()
+    tiny_config.model.action_head = action_head
+    policy = build_policy(tiny_config).eval()
     with torch.no_grad():
         output = policy.act(next_observation)
         replayed = policy.evaluate_actions(next_observation, output.actions)
@@ -230,7 +237,8 @@ def test_busy_uavs_are_forced_to_no_action(tiny_config):
     assert torch.allclose(output.log_prob, replayed.log_prob, atol=1.0e-7)
 
 
-def test_vector_rollout_and_batched_ppo_update(tiny_config):
+@pytest.mark.parametrize("action_head", ["hierarchical", "flat"])
+def test_vector_rollout_and_batched_ppo_update(tiny_config, action_head):
     """批量 rollout 固定为 [N_max, B]，并能完成一次 GPU/CPU 批量反传。"""
     tiny_config.decision.task_horizon_hours = 20.0 / 3600.0
     tiny_config.decision.num_time_grids = 4
@@ -240,7 +248,8 @@ def test_vector_rollout_and_batched_ppo_update(tiny_config):
         for seed in (201, 202)
     ]
     vector_env = VectorWindFarmEnv(envs)
-    policy = HierarchicalPointerPolicy(tiny_config)
+    tiny_config.model.action_head = action_head
+    policy = build_policy(tiny_config)
     trainer = PPOTrainer(policy, tiny_config)
     rollout = trainer.collect_episodes(vector_env)
 
@@ -250,13 +259,15 @@ def test_vector_rollout_and_batched_ppo_update(tiny_config):
     assert all(np.isfinite(value) for value in train_metrics.values())
 
 
-def test_vectorized_decoder_replays_joint_log_probability(tiny_config):
+@pytest.mark.parametrize("action_head", ["hierarchical", "flat"])
+def test_vectorized_decoder_replays_joint_log_probability(tiny_config, action_head):
     """整批 E/N/W 解码必须与教师强制重放得到完全相同的联合概率。"""
     observations = [
         WindFarmEnv(generate_instance(tiny_config, seed=seed), tiny_config).reset()
         for seed in (301, 302, 303)
     ]
-    policy = HierarchicalPointerPolicy(tiny_config).eval()
+    tiny_config.model.action_head = action_head
+    policy = build_policy(tiny_config).eval()
     with torch.no_grad():
         sampled = policy.act_batch(observations)
         replayed = policy.evaluate_actions_batch(observations, sampled.actions)

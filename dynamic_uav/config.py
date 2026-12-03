@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Dict
@@ -55,10 +56,51 @@ class InstanceConfig:
     layout: str = "random"
     field_radius: float = 3_000.0
     alert_probability: float = 0.35
+    # 旧版二维 OU 风的参数，用于复现没有 wind 配置段的历史实验。
     mean_wind_speed: float = 3.0
     mean_wind_direction_deg: float = 0.0
     wind_theta: float = 0.01
     wind_sigma: float = 0.35
+
+
+@dataclass
+class WindConfig:
+    """v4.2 §1.6 的预估风曲线及有界 OU 扰动参数。"""
+
+    speed_center: float = 8.0
+    speed_amplitude: float = 4.0
+    direction_center_deg: float = 180.0
+    direction_amplitude_deg: float = 30.0
+    speed_noise_limit: float = 1.5
+    speed_stationary_std: float = 0.6
+    direction_noise_limit_deg: float = 10.0
+    direction_stationary_std_deg: float = 4.0
+    correlation_time_seconds: float = 600.0
+
+    @property
+    def speed_upper_bound(self) -> float:
+        return self.speed_center + self.speed_amplitude + self.speed_noise_limit
+
+    def validate(self, max_wind_speed: float) -> None:
+        if not all(math.isfinite(value) for value in vars(self).values()):
+            raise ValueError("wind 配置参数必须为有限数值。")
+        if self.correlation_time_seconds <= 0:
+            raise ValueError("wind.correlation_time_seconds 必须为正。")
+        if min(
+            self.speed_amplitude,
+            self.direction_amplitude_deg,
+            self.speed_noise_limit,
+            self.speed_stationary_std,
+            self.direction_noise_limit_deg,
+            self.direction_stationary_std_deg,
+        ) < 0:
+            raise ValueError("风曲线振幅、扰动上限和平稳标准差不能为负。")
+        if self.speed_center < self.speed_amplitude + self.speed_noise_limit:
+            raise ValueError("风速中心值必须至少等于曲线振幅与扰动上限之和。")
+        if not self.speed_upper_bound <= max_wind_speed:
+            raise ValueError(
+                f"physics.max_wind_speed 必须覆盖风过程上界 {self.speed_upper_bound:g} m/s。"
+            )
 
 
 @dataclass
@@ -69,6 +111,7 @@ class ModelConfig:
     decoder_layers: int = 2
     dropout: float = 0.0
     ff_multiplier: int = 4
+    action_head: str = "hierarchical"
 
 
 @dataclass
@@ -106,12 +149,15 @@ class ExperimentConfig:
     model: ModelConfig = field(default_factory=ModelConfig)
     training: TrainingConfig = field(default_factory=TrainingConfig)
     evaluation: EvaluationConfig = field(default_factory=EvaluationConfig)
+    wind: WindConfig | None = None
 
     def validate(self) -> None:
         """检查方法成立所需的基本参数条件。"""
         p, d, i, m, t = self.physics, self.decision, self.instance, self.model, self.training
         if p.air_speed <= p.max_wind_speed:
             raise ValueError("air_speed 必须严格大于 max_wind_speed，才能保证最坏逆风速度为正。")
+        if self.wind is not None:
+            self.wind.validate(p.max_wind_speed)
         if p.emergency_service_time < p.normal_service_time:
             raise ValueError("emergency_service_time 不能小于 normal_service_time。")
         if any(x <= 0 for x in (p.battery_capacity, p.flight_power, p.hover_power, p.emergency_window)):
@@ -141,6 +187,8 @@ class ExperimentConfig:
             raise ValueError(
                 "layout 必须为 random；mixed/uniform/clustered/grid 仅用于复现旧实验。"
             )
+        if m.action_head not in {"hierarchical", "flat"}:
+            raise ValueError("model.action_head 必须为 hierarchical 或 flat。")
         if m.embedding_dim % m.num_heads != 0:
             raise ValueError("embedding_dim 必须能被 num_heads 整除。")
         if t.rollout_episodes <= 0 or t.minibatch_size <= 0:
@@ -162,6 +210,7 @@ def load_config(path: str | Path) -> ExperimentConfig:
     """从 YAML 文件读取实验配置。未知字段由数据类构造器直接报错。"""
     with Path(path).open("r", encoding="utf-8") as handle:
         raw = yaml.safe_load(handle) or {}
+    wind_values = raw.get("wind")
     cfg = ExperimentConfig(
         physics=_merge_dataclass(PhysicsConfig, raw.get("physics")),
         decision=_merge_dataclass(DecisionConfig, raw.get("decision")),
@@ -169,6 +218,7 @@ def load_config(path: str | Path) -> ExperimentConfig:
         model=_merge_dataclass(ModelConfig, raw.get("model")),
         training=_merge_dataclass(TrainingConfig, raw.get("training")),
         evaluation=_merge_dataclass(EvaluationConfig, raw.get("evaluation")),
+        wind=WindConfig(**wind_values) if wind_values is not None else None,
     )
     cfg.validate()
     return cfg

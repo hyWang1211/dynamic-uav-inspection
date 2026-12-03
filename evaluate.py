@@ -13,7 +13,7 @@ from tqdm import tqdm, trange
 
 from dynamic_uav.config import load_config
 from dynamic_uav.envs import WindFarmEnv, generate_instance
-from dynamic_uav.models import HierarchicalPointerPolicy
+from dynamic_uav.models import PointerPolicy, build_policy
 from dynamic_uav.training import PPOTrainer
 from dynamic_uav.utils.runtime import resolve_device, set_seed
 from dynamic_uav.utils.visualization import plot_grid_snapshot, plot_routes
@@ -43,7 +43,7 @@ def parse_args() -> argparse.Namespace:
 
 @torch.inference_mode()
 def evaluate_episode_with_snapshots(
-    policy: HierarchicalPointerPolicy,
+    policy: PointerPolicy,
     env: WindFarmEnv,
     deterministic: bool,
     snapshot_dir: Path,
@@ -85,7 +85,7 @@ def main() -> None:
     cfg = load_config(args.config)
     set_seed(cfg.training.seed + 1_000_000)
     device = resolve_device(cfg.training.device)
-    policy = HierarchicalPointerPolicy(cfg).to(device)
+    policy = build_policy(cfg).to(device)
     trainer = PPOTrainer(policy, cfg)
     checkpoint = torch.load(args.checkpoint, map_location=device, weights_only=False)
     trainer.load_state_dict(checkpoint["trainer"], load_optimizer=False)

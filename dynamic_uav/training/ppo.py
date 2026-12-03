@@ -12,7 +12,7 @@ from torch import Tensor, nn
 from dynamic_uav.config import ExperimentConfig
 from dynamic_uav.envs import VectorWindFarmEnv
 from dynamic_uav.envs.environment import WindFarmEnv
-from dynamic_uav.models.policy import HierarchicalPointerPolicy
+from dynamic_uav.models import PointerPolicy
 from dynamic_uav.types import Transition
 
 from .value_norm import ValueNorm
@@ -33,7 +33,7 @@ class BatchedRolloutResult:
 class PPOTrainer:
     """按方法文档式 (5.2)--(5.5) 更新策略和值函数。"""
 
-    def __init__(self, policy: HierarchicalPointerPolicy, cfg: ExperimentConfig) -> None:
+    def __init__(self, policy: PointerPolicy, cfg: ExperimentConfig) -> None:
         self.policy = policy
         self.cfg = cfg
         self.optimizer = torch.optim.Adam(policy.parameters(), lr=cfg.training.learning_rate)
@@ -132,10 +132,6 @@ class PPOTrainer:
                 "policy_loss",
                 "value_loss",
                 "entropy",
-                "entropy_category",
-                "entropy_E",
-                "entropy_N",
-                "entropy_W",
                 "ratio",
                 "grad_norm",
             )
@@ -183,7 +179,10 @@ class PPOTrainer:
                 totals["ratio"] += ratio.mean().detach()
                 totals["grad_norm"] += grad_norm.detach()
                 for key, part in output.entropy_parts.items():
-                    totals[f"entropy_{key}"] += part.mean().detach()
+                    metric = f"entropy_{key}"
+                    if metric not in totals:
+                        totals[metric] = torch.zeros((), device=device)
+                    totals[metric] += part.mean().detach()
                 update_count += 1
                 if progress_callback is not None:
                     progress_callback(update_count, total_minibatches)
@@ -195,12 +194,19 @@ class PPOTrainer:
 
     def state_dict(self) -> Dict[str, object]:
         return {
+            "action_head": self.policy.action_head,
             "policy": self.policy.state_dict(),
             "optimizer": self.optimizer.state_dict(),
             "value_norm": self.value_norm.state_dict(),
         }
 
     def load_state_dict(self, state: Dict[str, object], load_optimizer: bool = True) -> None:
+        saved_head = state.get("action_head", "hierarchical")
+        if saved_head != self.policy.action_head:
+            raise ValueError(
+                f"Checkpoint 的动作头为 {saved_head}，当前配置为 {self.policy.action_head}。"
+                "请使用该训练目录中保存的 config.json。"
+            )
         self.policy.load_state_dict(state["policy"])  # type: ignore[arg-type]
         self.value_norm.load_state_dict(state["value_norm"])  # type: ignore[arg-type]
         if load_optimizer and "optimizer" in state:

@@ -9,7 +9,7 @@ from typing import Optional
 
 import numpy as np
 
-from dynamic_uav.config import ExperimentConfig
+from dynamic_uav.config import ExperimentConfig, WindConfig
 
 from .physics import clip_wind, worst_case_travel_time
 
@@ -34,6 +34,8 @@ class WindFarmInstance:
     expected_wind: np.ndarray
     wind_series: np.ndarray
     seed: int
+    # 与真实风使用同一时间网格。只有预估序列可以作为未来风信息使用。
+    forecast_wind_series: np.ndarray | None = None
 
     @property
     def num_turbines(self) -> int:
@@ -102,7 +104,7 @@ def _layout(rng: np.random.Generator, n: int, radius: float, kind: str) -> np.nd
     raise ValueError(f"未知布局类型: {kind}")
 
 
-def _sample_wind_series(
+def _sample_legacy_wind_series(
     rng: np.random.Generator,
     expected: np.ndarray,
     delta_t: float,
@@ -111,7 +113,7 @@ def _sample_wind_series(
     sigma: float,
     max_speed: float,
 ) -> np.ndarray:
-    """用离散 OU 转移生成网格风轨迹，再强制满足风速上界。"""
+    """复现旧配置的二维向量 OU 风与逐步裁剪。"""
     result = np.zeros((count, 2), dtype=np.float64)
     result[0] = clip_wind(expected + rng.normal(0.0, sigma, size=2), max_speed)
     decay = math.exp(-theta * delta_t)
@@ -152,6 +154,74 @@ def _sample_wind_series(
     return result
 
 
+def _wind_vectors(speed: float | np.ndarray, direction_deg: float | np.ndarray) -> np.ndarray:
+    """风向从 +x 轴逆时针量起，将风速和风向转换成二维风向量。"""
+    direction = np.deg2rad(direction_deg)
+    return np.stack((speed * np.cos(direction), speed * np.sin(direction)), axis=-1)
+
+
+def _sample_bounded_ou(
+    rng: np.random.Generator,
+    count: int,
+    delta_t: float,
+    correlation_time: float,
+    stationary_std: float,
+    limit: float,
+) -> np.ndarray:
+    """先按 OU 精确转移生成隐变量，再用 tanh 映射成有界扰动。"""
+    if limit == 0.0 or stationary_std == 0.0:
+        return np.zeros(count, dtype=np.float64)
+
+    # 隐变量从平稳分布开始。按网格间隔离散后，创新项的标准差为
+    # stationary_std * sqrt(1 - exp(-2 * delta_t / correlation_time))。
+    # expm1 避免网格间隔很小时 1 - exp(...) 的精度损失。
+    scaled_step = delta_t / correlation_time
+    decay = math.exp(-scaled_step)
+    innovation_std = stationary_std * math.sqrt(-math.expm1(-2.0 * scaled_step))
+    latent = rng.normal(0.0, stationary_std)
+    innovations = rng.normal(0.0, innovation_std, size=count - 1)
+    disturbance = np.empty(count, dtype=np.float64)
+    disturbance[0] = limit * math.tanh(latent / limit)
+    for index, innovation in enumerate(innovations, start=1):
+        latent = decay * latent + innovation
+        disturbance[index] = limit * math.tanh(latent / limit)
+    return disturbance
+
+
+def _sample_forecast_wind(
+    rng: np.random.Generator,
+    config: WindConfig,
+    delta_t: float,
+    time_horizon: float,
+    count: int,
+) -> tuple[np.ndarray, np.ndarray]:
+    """返回 v4.2 §1.6 的确定性预估曲线和带扰动的真实风序列。"""
+    phase = 2.0 * math.pi * np.arange(count) * (delta_t / time_horizon)
+    forecast_speed = config.speed_center + config.speed_amplitude * np.cos(phase)
+    forecast_direction = (
+        config.direction_center_deg + config.direction_amplitude_deg * np.sin(phase)
+    )
+    speed_noise = _sample_bounded_ou(
+        rng,
+        count,
+        delta_t,
+        config.correlation_time_seconds,
+        stationary_std=config.speed_stationary_std,
+        limit=config.speed_noise_limit,
+    )
+    direction_noise = _sample_bounded_ou(
+        rng,
+        count,
+        delta_t,
+        config.correlation_time_seconds,
+        stationary_std=config.direction_stationary_std_deg,
+        limit=config.direction_noise_limit_deg,
+    )
+    forecast = _wind_vectors(forecast_speed, forecast_direction)
+    actual = _wind_vectors(forecast_speed + speed_noise, forecast_direction + direction_noise)
+    return forecast, actual
+
+
 def generate_instance(cfg: ExperimentConfig, seed: Optional[int] = None) -> WindFarmInstance:
     """生成随机实例，但使用配置级的固定总时域与网格数。
 
@@ -173,10 +243,6 @@ def generate_instance(cfg: ExperimentConfig, seed: Optional[int] = None) -> Wind
     time_horizon = dc.task_horizon_hours * 3600.0
     max_grid = dc.num_time_grids
     delta_t = time_horizon / max_grid
-    angle = math.radians(ic.mean_wind_direction_deg)
-    expected = ic.mean_wind_speed * np.array([math.cos(angle), math.sin(angle)], dtype=np.float64)
-    expected = clip_wind(expected, pc.max_wind_speed)
-
     # 告警只在总任务时域的前一部分产生。先对齐到整数网格，
     # 再转换为连续时间，保证 H 与决策网格严格一致。
     horizon_grids = max(1, min(max_grid, int(round(dc.alert_horizon_ratio * max_grid))))
@@ -185,16 +251,27 @@ def generate_instance(cfg: ExperimentConfig, seed: Optional[int] = None) -> Wind
     has_alert = rng.random(n) < ic.alert_probability
     alert_times = np.full(n, np.inf, dtype=np.float64)
     alert_times[has_alert] = rng.uniform(0.0, alert_horizon, int(has_alert.sum()))
-    # 加两格以支持终止边界上的读取。
-    wind_series = _sample_wind_series(
-        rng,
-        expected,
-        delta_t,
-        max_grid + 3,
-        ic.wind_theta,
-        ic.wind_sigma,
-        pc.max_wind_speed,
-    )
+    # 网格含终点样本，另外保留两格用于边界读取。
+    wind_count = max_grid + 3
+    forecast_wind_series = None
+    if cfg.wind is None:
+        angle = math.radians(ic.mean_wind_direction_deg)
+        expected = ic.mean_wind_speed * np.array([math.cos(angle), math.sin(angle)], dtype=np.float64)
+        expected = clip_wind(expected, pc.max_wind_speed)
+        wind_series = _sample_legacy_wind_series(
+            rng,
+            expected,
+            delta_t,
+            wind_count,
+            ic.wind_theta,
+            ic.wind_sigma,
+            pc.max_wind_speed,
+        )
+    else:
+        expected = _wind_vectors(cfg.wind.speed_center, cfg.wind.direction_center_deg)
+        forecast_wind_series, wind_series = _sample_forecast_wind(
+            rng, cfg.wind, delta_t, time_horizon, wind_count
+        )
     instance = WindFarmInstance(
         turbine_positions=positions,
         nest_position=nest,
@@ -208,6 +285,7 @@ def generate_instance(cfg: ExperimentConfig, seed: Optional[int] = None) -> Wind
         expected_wind=expected,
         wind_series=wind_series,
         seed=seed,
+        forecast_wind_series=forecast_wind_series,
     )
 
     # 模型文档假设每台风机至少能由满电 UAV 安全访问；不满足时立即拒绝实例。

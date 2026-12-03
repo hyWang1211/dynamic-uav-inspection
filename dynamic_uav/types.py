@@ -37,7 +37,7 @@ class ActionCategory(IntEnum):
 
 @dataclass(frozen=True)
 class Action:
-    """一个 UAV 的分层动作。
+    """分层和平坦策略共用的 UAV 环境动作。
 
     ``parameter`` 在 E/N 风机动作时为零基风机下标，在 N 返航时为 -1，
     在 W 动作时为等待槽数（1/2/4/8/16），NO_ACTION 时固定为 -1。

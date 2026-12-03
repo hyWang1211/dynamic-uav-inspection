@@ -22,10 +22,12 @@ instance:
   layout: random
   field_radius: 200.0
   alert_probability: 0.4
-  mean_wind_speed: 1.0
-  mean_wind_direction_deg: 0.0
-  wind_theta: 0.01
-  wind_sigma: 0.05
+wind:
+  # 冒烟测试使用较小的风速范围，适配上面的 2 m/s 上界。
+  speed_center: 1.0
+  speed_amplitude: 0.5
+  speed_noise_limit: 0.5
+  speed_stationary_std: 0.075
 model:
   embedding_dim: 32
   num_heads: 4

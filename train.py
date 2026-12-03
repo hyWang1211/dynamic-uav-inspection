@@ -15,18 +15,21 @@ from tqdm import tqdm, trange
 
 from dynamic_uav.config import load_config
 from dynamic_uav.envs import VectorWindFarmEnv, WindFarmEnv, generate_instance
-from dynamic_uav.models import HierarchicalPointerPolicy
+from dynamic_uav.models import build_policy
 from dynamic_uav.training import PPOTrainer
 from dynamic_uav.utils.runtime import append_jsonl, resolve_device, set_seed, write_json
 
 
 # 参数解析
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Train the v3 hierarchical MAPT policy.")
+    parser = argparse.ArgumentParser(description="Train the hierarchical or flat MAPT policy.")
     parser.add_argument("--config", default="configs/default.yaml")
     parser.add_argument("--output", default="runs/v3_default")
     parser.add_argument("--resume", default=None, help="Checkpoint path.")
     parser.add_argument("--updates", type=int, default=None, help="Override training.updates.")
+    parser.add_argument(
+        "--action-head", choices=("hierarchical", "flat"), help="Override model.action_head.",
+    )
     parser.add_argument(
         "--no-tensorboard",
         action="store_true",
@@ -94,7 +97,8 @@ TENSORBOARD_SCALARS = {
 def write_tensorboard_scalars(writer, record: Dict[str, float | int], update: int) -> None:
     """把一轮聚合指标写入 TensorBoard，global_step 统一使用 PPO update。"""
     for tag, record_key in TENSORBOARD_SCALARS.items():
-        writer.add_scalar(tag, float(record[record_key]), global_step=update)
+        if record_key in record:
+            writer.add_scalar(tag, float(record[record_key]), global_step=update)
 
 
 def create_summary_writer(log_dir: Path, purge_step: int | None):
@@ -118,19 +122,21 @@ def main() -> None:
     cfg = load_config(args.config)
     if args.updates is not None:
         cfg.training.updates = args.updates
+    if args.action_head is not None:
+        cfg.model.action_head = args.action_head
     set_seed(cfg.training.seed)
     device = resolve_device(cfg.training.device)
     output = Path(args.output)
-    output.mkdir(parents=True, exist_ok=True)
-    write_json(output / "config.json", cfg.to_dict())
-
-    policy = HierarchicalPointerPolicy(cfg).to(device)
+    policy = build_policy(cfg).to(device)
     trainer = PPOTrainer(policy, cfg)
     start_update = 0
     if args.resume:
         checkpoint = torch.load(args.resume, map_location=device, weights_only=False)
         trainer.load_state_dict(checkpoint["trainer"], load_optimizer=True)
         start_update = int(checkpoint.get("update", 0))
+
+    output.mkdir(parents=True, exist_ok=True)
+    write_json(output / "config.json", cfg.to_dict())
 
     tensorboard_dir = output / "tensorboard"
     writer = None

@@ -65,6 +65,11 @@ Desktop.ini
 /tmp/
 /wandb/
 /lightning_logs/
+/roscoe_data/
+/seasonal_wind_analysis/
+/wind_analysis/
+/wind_clusters/
+/wind_variance_analysis/
 events.out.tfevents.*
 *.log
 *.pt
@@ -84,6 +89,7 @@ events.out.tfevents.*
 *.bib
 /README/
 /readme/
+/model_description/
 
 # Official MAPT implementation retained locally only as reference material.
 /MAPT-master/
