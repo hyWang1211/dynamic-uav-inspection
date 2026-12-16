@@ -1,28 +1,33 @@
-"""评估已训练模型，输出逐回合指标和真实飞行路径图。"""
+"""用统一实例评估已训练模型或在线基线，输出逐回合指标和飞行路径图。"""
 
 from __future__ import annotations
 
 import argparse
 import csv
 import json
+from collections.abc import Callable
 from pathlib import Path
 from statistics import mean
 
 import torch
 from tqdm import tqdm, trange
 
+from dynamic_uav.baselines import BASELINES
 from dynamic_uav.config import load_config
 from dynamic_uav.envs import WindFarmEnv, generate_instance
-from dynamic_uav.models import PointerPolicy, build_policy
+from dynamic_uav.models import build_policy
 from dynamic_uav.training import PPOTrainer
+from dynamic_uav.types import Action, Observation
 from dynamic_uav.utils.runtime import resolve_device, set_seed
 from dynamic_uav.utils.visualization import plot_grid_snapshot, plot_routes
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Evaluate and plot a v3 policy checkpoint.")
+    parser = argparse.ArgumentParser(description="Evaluate and plot an online baseline or a policy checkpoint.")
     parser.add_argument("--config", default="configs/default.yaml")
-    parser.add_argument("--checkpoint", required=True)
+    method = parser.add_mutually_exclusive_group(required=True)
+    method.add_argument("--checkpoint")
+    method.add_argument("--baseline", choices=tuple(BASELINES))
     parser.add_argument("--output", default="output/v3_eval")
     parser.add_argument("--episodes", type=int, default=None)
     parser.add_argument("--stochastic", action="store_true", help="Sample actions instead of greedy decoding.")
@@ -42,82 +47,87 @@ def parse_args() -> argparse.Namespace:
 
 
 @torch.inference_mode()
-def evaluate_episode_with_snapshots(
-    policy: PointerPolicy,
+def evaluate_episode(
+    select_actions: Callable[[WindFarmEnv, Observation], list[Action]],
     env: WindFarmEnv,
-    deterministic: bool,
-    snapshot_dir: Path,
+    snapshot_dir: Path | None,
     snapshot_dpi: int,
 ) -> dict[str, float | bool]:
-    """评估一个固定网格回合，并在每次动作发出前保存现场快照。"""
+    """让两类策略走相同的网格循环，可选地在动作发出前保存快照。"""
     observation = env.reset()
-    frame_progress = tqdm(
-        total=env.instance.max_grid,
+    grids = range(env.instance.max_grid)
+    with tqdm(
+        grids,
         desc="Rendering episode snapshots",
         leave=False,
         dynamic_ncols=True,
-    )
-    for grid_step in range(env.instance.max_grid):
-        output = policy.act(observation, deterministic=deterministic)
-        plot_grid_snapshot(
-            env,
-            observation,
-            output.actions,
-            snapshot_dir / f"frame_{grid_step:03d}_grid_{grid_step + 1:03d}.png",
-            grid_step=grid_step,
-            dpi=snapshot_dpi,
-        )
-        next_observation, _, done, _ = env.step(output.actions)
-        frame_progress.update(1)
-        if done:
-            break
-        if next_observation is None:
-            raise RuntimeError("非终止网格缺少下一观测。")
-        observation = next_observation
-    frame_progress.close()
+        disable=snapshot_dir is None,
+    ) as progress:
+        for grid_step in progress:
+            actions = select_actions(env, observation)
+            if snapshot_dir is not None:
+                plot_grid_snapshot(
+                    env,
+                    observation,
+                    actions,
+                    snapshot_dir / f"frame_{grid_step:03d}_grid_{grid_step + 1:03d}.png",
+                    grid_step=grid_step,
+                    dpi=snapshot_dpi,
+                )
+            next_observation, _, done, _ = env.step(actions)
+            if done:
+                break
+            if next_observation is None:
+                raise RuntimeError("非终止网格缺少下一观测。")
+            observation = next_observation
     if env.grid_index != env.instance.max_grid:
-        raise RuntimeError("逐帧评估没有生成完整的固定网格回合。")
-    return env.metrics()
+        raise RuntimeError("评估没有生成完整的固定网格回合。")
+    metrics = env.metrics()
+    metrics["unfinished_tasks"] = env.unfinished_task_count()
+    # 常规延迟用于训练引导。评估另报扣除其加权贡献后的目标值，便于
+    # 单独比较飞行、紧急超期与场外主动等待成本。
+    metrics["objective_without_normal_delay"] = (
+        metrics["objective"] - env.d.normal_delay_weight * metrics["total_normal_delay"]
+    )
+    # 还原成目标值的单位，以便在跨实例比较中计入与训练相同的未完成惩罚。
+    metrics["penalized_objective"] = -env.episode_reward * env.instance.tau_bar
+    return metrics
 
 
 def main() -> None:
     args = parse_args()
     cfg = load_config(args.config)
     set_seed(cfg.training.seed + 1_000_000)
-    device = resolve_device(cfg.training.device)
-    policy = build_policy(cfg).to(device)
-    trainer = PPOTrainer(policy, cfg)
-    checkpoint = torch.load(args.checkpoint, map_location=device, weights_only=False)
-    trainer.load_state_dict(checkpoint["trainer"], load_optimizer=False)
-    policy.eval()
+    deterministic = bool(cfg.evaluation.deterministic and not args.stochastic)
+    if args.baseline is None:
+        device = resolve_device(cfg.training.device)
+        policy = build_policy(cfg).to(device)
+        trainer = PPOTrainer(policy, cfg)
+        checkpoint = torch.load(args.checkpoint, map_location=device, weights_only=False)
+        trainer.load_state_dict(checkpoint["trainer"], load_optimizer=False)
+        policy.eval()
+
+        def select_actions(_env: WindFarmEnv, observation: Observation) -> list[Action]:
+            return policy.act(observation, deterministic=deterministic).actions
+    else:
+        select_actions = BASELINES[args.baseline]
 
     output = Path(args.output)
     output.mkdir(parents=True, exist_ok=True)
-    episodes = args.episodes or cfg.evaluation.episodes
+    episodes = cfg.evaluation.episodes if args.episodes is None else args.episodes
     if episodes <= 0:
         raise ValueError("评估回合数必须为正。")
     if args.snapshot_episode is not None and not 0 <= args.snapshot_episode < episodes:
         raise ValueError("--snapshot-episode 必须落在 [0, episodes) 范围内。")
     if args.snapshot_dpi <= 0:
         raise ValueError("--snapshot-dpi 必须为正。")
-    # YAML 中 deterministic=true 表示贪心解码；命令行 --stochastic 可临时覆盖。
-    deterministic = bool(cfg.evaluation.deterministic and not args.stochastic)
     rows = []
     for episode in trange(episodes, desc="Evaluation", dynamic_ncols=True):
         seed = cfg.training.seed + 1_000_000 + episode
         instance = generate_instance(cfg, seed=seed)
         env = WindFarmEnv(instance, cfg)
-        if episode == args.snapshot_episode:
-            metrics = evaluate_episode_with_snapshots(
-                policy,
-                env,
-                deterministic=deterministic,
-                snapshot_dir=output / f"episode_{episode:03d}_frames",
-                snapshot_dpi=args.snapshot_dpi,
-            )
-        else:
-            rollout = trainer.collect_episode(env, deterministic=deterministic)
-            metrics = rollout.metrics
+        snapshot_dir = output / f"episode_{episode:03d}_frames" if episode == args.snapshot_episode else None
+        metrics = evaluate_episode(select_actions, env, snapshot_dir, args.snapshot_dpi)
         row = {"episode": episode, "seed": seed, **metrics}
         rows.append(row)
         if episode < cfg.evaluation.plot_episodes:
@@ -135,7 +145,10 @@ def main() -> None:
             "total_lateness",
             "total_normal_delay",
             "objective",
+            "objective_without_normal_delay",
+            "penalized_objective",
             "reward",
+            "unfinished_tasks",
             "joint_decision_rate",
         )
     }

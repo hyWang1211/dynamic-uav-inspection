@@ -592,7 +592,8 @@ class WindFarmEnv:
             total += max(0.0, stop_time)
         return total
 
-    def _unfinished_task_count(self) -> int:
+    def unfinished_task_count(self) -> int:
+        """统计当前尚未全部完成的风机，用于截断惩罚和评估。"""
         return sum(t.status != TurbineStatus.COMPLETED for t in self.turbines)
 
     def _terminal(self) -> bool:
@@ -654,7 +655,7 @@ class WindFarmEnv:
                 for point in self.instance.turbine_positions
             )
             terminal_penalty = 2.0 * max_one_way / self.instance.tau_bar
-            reward -= terminal_penalty * self._unfinished_task_count()
+            reward -= terminal_penalty * self.unfinished_task_count()
         self.episode_reward += reward
         done = terminated or truncated
         self._last_observation = None if done else self.observe()

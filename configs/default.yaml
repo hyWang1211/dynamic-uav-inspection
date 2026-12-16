@@ -27,7 +27,7 @@ decision:
 
 instance:
   # 同一实验中的实体数量固定，便于向量化环境和 GPU 批量编码。
-  num_turbines: 20
+  num_turbines: 50
   num_uavs: 4
   # 每个实例在圆形风场内独立随机生成风机坐标，不设置风机间最小距离。
   layout: random
@@ -59,7 +59,7 @@ model:
 training:
   seed: 7
   device: auto
-  updates: 500 # PPO训练更新轮数
+  updates: 1500 # PPO训练更新轮数
   rollout_episodes: 64 # 同步并行环境数 B；一次收集形状为 [240, B]
   ppo_epochs: 2 # 对当前收集的数据重复训练 2 遍
   minibatch_size: 256 # 15360 条转移每个 epoch 为 60 个大批次，更适合 GPU

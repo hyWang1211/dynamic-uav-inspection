@@ -17,6 +17,7 @@ coverage.xml
 htmlcov/
 .tox/
 .nox/
+/tests/
 
 # -----------------------------------------------------------------------------
 # Local Python environments and private environment variables
