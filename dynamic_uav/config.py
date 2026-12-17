@@ -55,6 +55,7 @@ class InstanceConfig:
     # 新实例统一使用二维圆盘内的独立随机坐标；旧布局名仅为复现实验保留。
     layout: str = "random"
     field_radius: float = 3_000.0
+    # 旧实例的独立随机告警概率。启用 blade_failure 时，告警由叶片状态生成。
     alert_probability: float = 0.35
     # 旧版二维 OU 风的参数，用于复现没有 wind 配置段的历史实验。
     mean_wind_speed: float = 3.0
@@ -104,6 +105,40 @@ class WindConfig:
 
 
 @dataclass
+class BladeFailureConfig:
+    """等效叶片损伤、偏航跟踪与竞争失效的仿真参数。"""
+
+    reference_wind_speed: float = 10.0  # m/s，归一化软失效载荷
+    yaw_time_constant_seconds: float = 180.0
+    soft_crosswind_weight: float = 2.0  # 1 表示仅依赖风速大小
+    hard_crosswind_weight: float = 1.5
+    base_damage_rate: float = 0.0075  # 1/s，Gamma 形状参数的基础增长率
+    damage_scale: float = 0.02  # Gamma 分布的尺度参数
+    damage_rate_log_std: float = 0.2  # 风机个体退化速率乘子的对数标准差
+    initial_damage_alpha: float = 2.5  # 初始归一化损伤的 Beta 分布参数
+    initial_damage_beta: float = 3.0
+    undamaged_wind_limit: float = 23.0  # m/s，未损伤叶片的等效耐受风速
+    strength_decay: float = 0.55  # 单位归一化损伤导致的耐受风速降幅比例
+
+    def validate(self) -> None:
+        for name, value in vars(self).items():
+            if not math.isfinite(value) or value < 0.0:
+                raise ValueError(f"blade_failure.{name} 必须为非负有限数值。")
+        for name in (
+            "reference_wind_speed",
+            "yaw_time_constant_seconds",
+            "damage_scale",
+            "initial_damage_alpha",
+            "initial_damage_beta",
+            "undamaged_wind_limit",
+        ):
+            if getattr(self, name) == 0.0:
+                raise ValueError(f"blade_failure.{name} 必须为正。")
+        if self.strength_decay >= 1.0:
+            raise ValueError("blade_failure.strength_decay 必须小于 1。")
+
+
+@dataclass
 class ModelConfig:
     embedding_dim: int = 128
     num_heads: int = 4
@@ -150,6 +185,7 @@ class ExperimentConfig:
     training: TrainingConfig = field(default_factory=TrainingConfig)
     evaluation: EvaluationConfig = field(default_factory=EvaluationConfig)
     wind: WindConfig | None = None
+    blade_failure: BladeFailureConfig | None = None
 
     def validate(self) -> None:
         """检查方法成立所需的基本参数条件。"""
@@ -158,6 +194,8 @@ class ExperimentConfig:
             raise ValueError("air_speed 必须严格大于 max_wind_speed，才能保证最坏逆风速度为正。")
         if self.wind is not None:
             self.wind.validate(p.max_wind_speed)
+        if self.blade_failure is not None:
+            self.blade_failure.validate()
         if p.emergency_service_time < p.normal_service_time:
             raise ValueError("emergency_service_time 不能小于 normal_service_time。")
         if any(x <= 0 for x in (p.battery_capacity, p.flight_power, p.hover_power, p.emergency_window)):
@@ -211,6 +249,7 @@ def load_config(path: str | Path) -> ExperimentConfig:
     with Path(path).open("r", encoding="utf-8") as handle:
         raw = yaml.safe_load(handle) or {}
     wind_values = raw.get("wind")
+    blade_failure_values = raw.get("blade_failure")
     cfg = ExperimentConfig(
         physics=_merge_dataclass(PhysicsConfig, raw.get("physics")),
         decision=_merge_dataclass(DecisionConfig, raw.get("decision")),
@@ -219,6 +258,9 @@ def load_config(path: str | Path) -> ExperimentConfig:
         training=_merge_dataclass(TrainingConfig, raw.get("training")),
         evaluation=_merge_dataclass(EvaluationConfig, raw.get("evaluation")),
         wind=WindConfig(**wind_values) if wind_values is not None else None,
+        blade_failure=(
+            BladeFailureConfig(**blade_failure_values) if blade_failure_values is not None else None
+        ),
     )
     cfg.validate()
     return cfg

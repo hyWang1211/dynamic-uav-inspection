@@ -91,6 +91,11 @@ def evaluate_episode(
     )
     # 还原成目标值的单位，以便在跨实例比较中计入与训练相同的未完成惩罚。
     metrics["penalized_objective"] = -env.episode_reward * env.instance.tau_bar
+    alert_causes = env.instance.alert_causes
+    if alert_causes is not None:
+        # 到回合结束才汇总每台风机实际触发告警的原因。
+        metrics["soft_alert_count"] = int((alert_causes == "soft").sum())
+        metrics["hard_alert_count"] = int((alert_causes == "hard").sum())
     return metrics
 
 
@@ -152,6 +157,9 @@ def main() -> None:
             "joint_decision_rate",
         )
     }
+    if cfg.blade_failure is not None:
+        for key in ("soft_alert_count", "hard_alert_count"):
+            summary[key] = mean(float(row[key]) for row in rows)
     summary["truncated_rate"] = mean(float(bool(row["truncated"])) for row in rows)
     print(json.dumps(summary, ensure_ascii=False, indent=2))
 

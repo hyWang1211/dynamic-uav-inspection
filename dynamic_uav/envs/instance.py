@@ -11,6 +11,7 @@ import numpy as np
 
 from dynamic_uav.config import ExperimentConfig, WindConfig
 
+from .blade_failure import sample_blade_alerts
 from .physics import clip_wind, worst_case_travel_time
 
 
@@ -36,6 +37,8 @@ class WindFarmInstance:
     seed: int
     # 与真实风使用同一时间网格。只有预估序列可以作为未来风信息使用。
     forecast_wind_series: np.ndarray | None = None
+    # 用于评估分解。每台风机记录 soft/hard/none，旧随机告警实例为 None。
+    alert_causes: np.ndarray | None = None
 
     @property
     def num_turbines(self) -> int:
@@ -248,9 +251,12 @@ def generate_instance(cfg: ExperimentConfig, seed: Optional[int] = None) -> Wind
     horizon_grids = max(1, min(max_grid, int(round(dc.alert_horizon_ratio * max_grid))))
     alert_horizon = horizon_grids * delta_t
 
-    has_alert = rng.random(n) < ic.alert_probability
+    blade_failure = cfg.blade_failure
     alert_times = np.full(n, np.inf, dtype=np.float64)
-    alert_times[has_alert] = rng.uniform(0.0, alert_horizon, int(has_alert.sum()))
+    if blade_failure is None:
+        # 旧配置先采样告警再采样风，按原随机数调用顺序复现历史实例。
+        has_alert = rng.random(n) < ic.alert_probability
+        alert_times[has_alert] = rng.uniform(0.0, alert_horizon, int(has_alert.sum()))
     # 网格含终点样本，另外保留两格用于边界读取。
     wind_count = max_grid + 3
     forecast_wind_series = None
@@ -272,6 +278,13 @@ def generate_instance(cfg: ExperimentConfig, seed: Optional[int] = None) -> Wind
         forecast_wind_series, wind_series = _sample_forecast_wind(
             rng, cfg.wind, delta_t, time_horizon, wind_count
         )
+    alert_causes = None
+    if blade_failure is not None:
+        # 实际风先生成，再驱动叶片损伤与偏航。修改叶片参数时，同一
+        # 实例种子的风和位置不会随损伤采样过程变化。
+        alert_times, alert_causes = sample_blade_alerts(
+            rng, blade_failure, wind_series, delta_t, horizon_grids, n
+        )
     instance = WindFarmInstance(
         turbine_positions=positions,
         nest_position=nest,
@@ -286,6 +299,7 @@ def generate_instance(cfg: ExperimentConfig, seed: Optional[int] = None) -> Wind
         wind_series=wind_series,
         seed=seed,
         forecast_wind_series=forecast_wind_series,
+        alert_causes=alert_causes,
     )
 
     # 模型文档假设每台风机至少能由满电 UAV 安全访问；不满足时立即拒绝实例。
