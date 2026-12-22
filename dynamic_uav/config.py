@@ -147,6 +147,7 @@ class ModelConfig:
     dropout: float = 0.0
     ff_multiplier: int = 4
     action_head: str = "hierarchical"
+    hierarchical_pointer_mode: str = "separate"
 
 
 @dataclass
@@ -227,6 +228,8 @@ class ExperimentConfig:
             )
         if m.action_head not in {"hierarchical", "flat"}:
             raise ValueError("model.action_head 必须为 hierarchical 或 flat。")
+        if m.hierarchical_pointer_mode not in {"shared", "separate"}:
+            raise ValueError("model.hierarchical_pointer_mode 必须为 shared 或 separate。")
         if m.embedding_dim % m.num_heads != 0:
             raise ValueError("embedding_dim 必须能被 num_heads 整除。")
         if t.rollout_episodes <= 0 or t.minibatch_size <= 0:
@@ -250,11 +253,14 @@ def load_config(path: str | Path) -> ExperimentConfig:
         raw = yaml.safe_load(handle) or {}
     wind_values = raw.get("wind")
     blade_failure_values = raw.get("blade_failure")
+    model_values = dict(raw.get("model") or {})
+    # 此字段加入前保存的配置对应旧版共享指针及其 checkpoint 参数名。
+    model_values.setdefault("hierarchical_pointer_mode", "shared")
     cfg = ExperimentConfig(
         physics=_merge_dataclass(PhysicsConfig, raw.get("physics")),
         decision=_merge_dataclass(DecisionConfig, raw.get("decision")),
         instance=_merge_dataclass(InstanceConfig, raw.get("instance")),
-        model=_merge_dataclass(ModelConfig, raw.get("model")),
+        model=_merge_dataclass(ModelConfig, model_values),
         training=_merge_dataclass(TrainingConfig, raw.get("training")),
         evaluation=_merge_dataclass(EvaluationConfig, raw.get("evaluation")),
         wind=WindConfig(**wind_values) if wind_values is not None else None,

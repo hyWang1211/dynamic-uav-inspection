@@ -29,6 +29,7 @@ wind:
   speed_noise_limit: 0.5
   speed_stationary_std: 0.075
 model:
+  hierarchical_pointer_mode: separate
   embedding_dim: 32
   num_heads: 4
   encoder_layers: 1

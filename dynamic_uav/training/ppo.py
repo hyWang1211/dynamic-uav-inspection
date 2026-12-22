@@ -195,6 +195,7 @@ class PPOTrainer:
     def state_dict(self) -> Dict[str, object]:
         return {
             "action_head": self.policy.action_head,
+            "hierarchical_pointer_mode": self.cfg.model.hierarchical_pointer_mode,
             "policy": self.policy.state_dict(),
             "optimizer": self.optimizer.state_dict(),
             "value_norm": self.value_norm.state_dict(),
@@ -205,6 +206,13 @@ class PPOTrainer:
         if saved_head != self.policy.action_head:
             raise ValueError(
                 f"Checkpoint 的动作头为 {saved_head}，当前配置为 {self.policy.action_head}。"
+                "请使用该训练目录中保存的 config.json。"
+            )
+        saved_mode = state.get("hierarchical_pointer_mode", "shared")
+        configured_mode = self.cfg.model.hierarchical_pointer_mode
+        if saved_head == "hierarchical" and saved_mode != configured_mode:
+            raise ValueError(
+                f"Checkpoint 的 E/N 指针模式为 {saved_mode}，当前配置为 {configured_mode}。"
                 "请使用该训练目录中保存的 config.json。"
             )
         self.policy.load_state_dict(state["policy"])  # type: ignore[arg-type]

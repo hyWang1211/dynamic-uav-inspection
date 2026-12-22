@@ -62,6 +62,7 @@ blade_failure:
 
 model:
   action_head: hierarchical # 单一共享指针消融可通过 --action-head flat 启用
+  hierarchical_pointer_mode: separate # 分层策略的 E/N 各自学习查询与键投影
   embedding_dim: 128
   num_heads: 4
   encoder_layers: 3

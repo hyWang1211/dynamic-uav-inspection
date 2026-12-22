@@ -548,32 +548,46 @@ class _AutoregressivePointerPolicy(nn.Module, ABC, Generic[_Candidates]):
 
 class _HierarchicalCandidates(NamedTuple):
     nodes: Tensor
-    node_keys: Tensor
-    turbine_keys: Tensor
+    emergency_keys: Tensor
+    normal_keys: Tensor
     waits: Tensor
     wait_slots: Tensor
 
 
 class HierarchicalPointerPolicy(_AutoregressivePointerPolicy[_HierarchicalCandidates]):
-    """原有的 E/N/W 两阶段动作头。"""
+    """先选择动作类别，再由对应的类内指针选择目标或等待档位。"""
 
     action_head = "hierarchical"
 
     def _initialize_action_head(self, embedding_dim: int) -> None:
         d = embedding_dim
         self.category_head = nn.Sequential(nn.Linear(d, d), nn.GELU(), nn.Linear(d, 4))
-        self.pointer_query = nn.Linear(2 * d, d, bias=False)
-        self.pointer_key = nn.Linear(d, d, bias=False)
+        self.separate_en_pointers = self.cfg.model.hierarchical_pointer_mode == "separate"
+        if self.separate_en_pointers:
+            self.emergency_pointer_query = nn.Linear(2 * d, d, bias=False)
+            self.emergency_pointer_key = nn.Linear(d, d, bias=False)
+            self.normal_pointer_query = nn.Linear(2 * d, d, bias=False)
+            self.normal_pointer_key = nn.Linear(d, d, bias=False)
+        else:
+            # 旧权重使用这两个键名，共享头的优化器参数顺序也按原实现保留。
+            self.pointer_query = nn.Linear(2 * d, d, bias=False)
+            self.pointer_key = nn.Linear(d, d, bias=False)
         self.wait_query = nn.Linear(d, d, bias=False)
 
     def _prepare_action_candidates(
         self, turbine: Tensor, nest: Tensor, waits: Tensor, wait_slots: Tensor
     ) -> _HierarchicalCandidates:
         nodes = torch.cat((turbine, nest.unsqueeze(1)), dim=1)
-        turbine_keys = self.pointer_key(turbine)
-        nest_key = self.pointer_key(nest).unsqueeze(1)
-        node_keys = torch.cat((turbine_keys, nest_key), dim=1)
-        return _HierarchicalCandidates(nodes, node_keys, turbine_keys, waits, wait_slots)
+        # 两头从同一组编码读取实体信息。E 键只对应风机，N 键还包含机巢，
+        # 用于给返航动作打分。这里一次缓存键，供所有 UAV 的解码步复用。
+        if self.separate_en_pointers:
+            emergency_keys = self.emergency_pointer_key(turbine)
+            normal_keys = self.normal_pointer_key(nodes)
+        else:
+            emergency_keys = self.pointer_key(turbine)
+            nest_key = self.pointer_key(nest).unsqueeze(1)
+            normal_keys = torch.cat((emergency_keys, nest_key), dim=1)
+        return _HierarchicalCandidates(nodes, emergency_keys, normal_keys, waits, wait_slots)
 
     @staticmethod
     def _safe_categorical(logits: Tensor, legal: Tensor) -> Categorical:
@@ -597,7 +611,7 @@ class HierarchicalPointerPolicy(_AutoregressivePointerPolicy[_HierarchicalCandid
         replay: Tensor | None,
         deterministic: bool,
     ) -> _DecodedAction:
-        nodes, node_keys, turbine_keys, waits, wait_slots = candidates
+        nodes, emergency_keys, normal_keys, waits, wait_slots = candidates
         e_legal, n_legal, w_legal, no_action_legal = mask
         num_turbines = nodes.shape[1] - 1
         category_legal = torch.stack(
@@ -620,9 +634,16 @@ class HierarchicalPointerPolicy(_AutoregressivePointerPolicy[_HierarchicalCandid
         is_emergency = category == int(ActionCategory.E)
         is_normal = category == int(ActionCategory.N)
         is_wait = category == int(ActionCategory.W)
-        query = self.pointer_query(torch.cat((hidden, self.category_embeddings(category)), dim=-1))
-        emergency_logits = torch.einsum("bnd,bd->bn", turbine_keys, query) / self.scale
-        normal_logits = torch.einsum("bnd,bd->bn", node_keys, query) / self.scale
+        query_input = torch.cat((hidden, self.category_embeddings(category)), dim=-1)
+        # 整批环境一起计算两头的分数。下方的类别条件选择保证每条样本
+        # 只有被选中分支的类内 log-prob 和熵参与 PPO 损失。
+        if self.separate_en_pointers:
+            emergency_query = self.emergency_pointer_query(query_input)
+            normal_query = self.normal_pointer_query(query_input)
+        else:
+            emergency_query = normal_query = self.pointer_query(query_input)
+        emergency_logits = torch.einsum("bnd,bd->bn", emergency_keys, emergency_query) / self.scale
+        normal_logits = torch.einsum("bnd,bd->bn", normal_keys, normal_query) / self.scale
         wait_logits = torch.einsum("brd,bd->br", waits, self.wait_query(hidden)) / self.scale
         emergency_dist = self._safe_categorical(emergency_logits, e_legal)
         normal_dist = self._safe_categorical(normal_logits, n_legal)
