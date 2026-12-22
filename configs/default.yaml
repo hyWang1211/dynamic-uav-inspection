@@ -32,6 +32,7 @@ instance:
   # 每个实例在圆形风场内独立随机生成风机坐标，不设置风机间最小距离。
   layout: random
   field_radius: 5000.0 # m
+  rng_mode: stream # 用 training.seed 初始化一次，之后连续生成不同的实例
 
 wind:
   # 一个任务时域内，预估风速走一个余弦周期，预估风向走一个正弦周期。

@@ -27,6 +27,11 @@ STATUS_STYLE = {
 }
 
 
+def _xy(point: np.ndarray) -> tuple[float, float]:
+    """将环境的二维坐标转换成 Matplotlib 注释接受的元组。"""
+    return float(point[0]), float(point[1])
+
+
 def uav_position_at(env: WindFarmEnv, uav_id: int, time: float | None = None) -> np.ndarray:
     """返回 UAV 在连续时间 ``time`` 的真实插值位置。
 
@@ -105,7 +110,7 @@ def plot_grid_snapshot(
         env.config.instance.field_radius,
         float(np.max(np.abs(positions))) if positions.size else 1.0,
     ) * 1.12
-    colors = plt.cm.tab10(np.linspace(0.0, 1.0, max(env.instance.num_uavs, 2)))
+    colors = plt.get_cmap("tab10")(np.linspace(0.0, 1.0, max(env.instance.num_uavs, 2)))
 
     figure = plt.figure(figsize=(14.5, 8.8), facecolor="#f4f7fb")
     layout = figure.add_gridspec(1, 2, width_ratios=(3.25, 1.25), wspace=0.06)
@@ -120,7 +125,7 @@ def plot_grid_snapshot(
     )
     axis.scatter([nest[0]], [nest[1]], marker="*", s=300, c="#111827",
                  edgecolor="white", linewidth=1.2, zorder=8)
-    axis.annotate("NEST", nest, xytext=(8, 8), textcoords="offset points",
+    axis.annotate("NEST", _xy(nest), xytext=(8, 8), textcoords="offset points",
                   fontsize=9, fontweight="bold", color="#111827")
 
     # 按任务状态分层绘制风机，并保留风机编号。
@@ -133,7 +138,7 @@ def plot_grid_snapshot(
         axis.scatter(points[:, 0], points[:, 1], s=size, marker=marker, c=color,
                      edgecolor="white", linewidth=0.8, label=label, zorder=5)
     for idx, point in enumerate(positions):
-        axis.annotate(f"T{idx + 1:02d}", point, xytext=(4, 4),
+        axis.annotate(f"T{idx + 1:02d}", _xy(point), xytext=(4, 4),
                       textcoords="offset points", fontsize=7, color="#334155", zorder=7)
 
     # 已完成航段为实线；正在飞行的航段拆成“已飞实线 + 剩余点线”。
@@ -171,8 +176,8 @@ def plot_grid_snapshot(
         if destination is not None:
             axis.annotate(
                 "",
-                xy=destination,
-                xytext=start,
+                xy=_xy(destination),
+                xytext=_xy(start),
                 arrowprops=dict(
                     arrowstyle="-|>", color=colors[action.uav_id], linewidth=2.6,
                     linestyle="--", mutation_scale=16, alpha=0.95,
@@ -193,7 +198,7 @@ def plot_grid_snapshot(
                      linewidth=2.3, zorder=10 + uav_id)
         offset = label_offsets[uav_id % len(label_offsets)]
         axis.annotate(
-            f"U{uav_id + 1}", point, xytext=offset, textcoords="offset points",
+            f"U{uav_id + 1}", _xy(point), xytext=offset, textcoords="offset points",
             fontsize=9, fontweight="bold", color=colors[uav_id], zorder=15,
         )
 
@@ -296,8 +301,11 @@ def plot_grid_snapshot(
     axis.legend(handles=legend_handles, loc="upper right", frameon=True, framealpha=0.94,
                 facecolor="white", edgecolor="#e2e8f0", fontsize=8, ncol=2)
 
+    replay_title = "UAV Dispatch Replay"
+    if env.instance.seed is not None:
+        replay_title += f"  |  instance seed {env.instance.seed}"
     figure.suptitle(
-        f"UAV Dispatch Replay  |  instance seed {env.instance.seed}",
+        replay_title,
         x=0.055, y=0.985, ha="left", fontsize=12, color="#475569",
     )
     figure.savefig(output, dpi=dpi, bbox_inches="tight", facecolor=figure.get_facecolor())
@@ -312,10 +320,10 @@ def plot_routes(env: WindFarmEnv, output: str | Path, title: str = "UAV routes")
     positions = env.instance.turbine_positions
     axis.scatter(positions[:, 0], positions[:, 1], s=28, c="tab:gray", label="Turbines", zorder=3)
     for idx, point in enumerate(positions):
-        axis.annotate(str(idx + 1), point, xytext=(3, 3), textcoords="offset points", fontsize=7)
+        axis.annotate(str(idx + 1), _xy(point), xytext=(3, 3), textcoords="offset points", fontsize=7)
     nest = env.instance.nest_position
     axis.scatter([nest[0]], [nest[1]], marker="*", s=180, c="black", label="Nest", zorder=5)
-    colors = plt.cm.tab10(np.linspace(0.0, 1.0, max(env.instance.num_uavs, 2)))
+    colors = plt.get_cmap("tab10")(np.linspace(0.0, 1.0, max(env.instance.num_uavs, 2)))
     used_labels: set[int] = set()
     for segment in env.route_history:
         delta = segment.end - segment.start

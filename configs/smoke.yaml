@@ -21,6 +21,7 @@ instance:
   num_uavs: 2
   layout: random
   field_radius: 200.0
+  rng_mode: stream
   alert_probability: 0.4
 wind:
   # 冒烟测试使用较小的风速范围，适配上面的 2 m/s 上界。

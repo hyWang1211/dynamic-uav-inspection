@@ -9,6 +9,11 @@ from torch import Tensor, nn
 
 
 class ValueNorm(nn.Module):
+    # 这三个张量由 register_buffer 注册，随模块迁移设备并写入 checkpoint。
+    running_mean: Tensor
+    running_mean_sq: Tensor
+    debias: Tensor
+
     def __init__(self, beta: float = 0.999, epsilon: float = 1.0e-5) -> None:
         super().__init__()
         self.beta = beta

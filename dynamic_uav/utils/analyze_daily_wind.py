@@ -1,5 +1,6 @@
 import argparse
 from pathlib import Path
+from typing import cast
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
@@ -30,21 +31,23 @@ def main():
     if 'wind_speed_m_s' not in cols:
         raise ValueError('Missing wind_speed_m_s')
     for c in cols:
-        df[c] = pd.to_numeric(df[c], errors='coerce').replace([np.inf, -np.inf], np.nan)
+        numeric_column = cast(pd.Series, pd.to_numeric(df[c], errors='coerce'))
+        df[c] = numeric_column.replace([np.inf, -np.inf], np.nan)
     nslots = 1440 // args.interval
     labels = [f'{i*args.interval//60:02d}:{i*args.interval%60:02d}' for i in range(nslots)]
-    dates = pd.date_range(min(df['date']), max(df['date']), freq='D').date
+    dates = pd.Series(pd.date_range(min(df['date']), max(df['date']), freq='D')).dt.date
     g = df.groupby(['date', 'slot'])[cols]
     means = g.mean().where(g.count() == args.interval // 5)
     stats = pd.DataFrame({'time': labels})
-    matrices = {}
+    matrices: dict[str, pd.DataFrame] = {}
     for c in cols:
-        mat = means[c].unstack().reindex(index=dates, columns=range(nslots))
+        column = cast(pd.Series, means[c])
+        mat = column.unstack().reindex(index=dates, columns=range(nslots))
         matrices[c] = mat
-        stats[c+'_count'] = mat.count().to_numpy()
-        stats[c+'_mean'] = mat.mean().to_numpy()
-        stats[c+'_variance'] = mat.var(ddof=1).to_numpy()
-        stats[c+'_std'] = mat.std(ddof=1).to_numpy()
+        stats[c+'_count'] = mat.count(axis=0).to_numpy()
+        stats[c+'_mean'] = np.asarray(mat.mean(axis=0))
+        stats[c+'_variance'] = np.asarray(mat.var(axis=0, ddof=1))
+        stats[c+'_std'] = np.asarray(mat.std(axis=0, ddof=1))
     mat = matrices['wind_speed_m_s']
     mat.set_axis(labels, axis=1).to_csv(out/'daily_wind_matrix.csv', index_label='date')
     complete = mat.dropna()
@@ -67,7 +70,8 @@ def main():
         ax.set(xlabel='Time of day ('+('UTC-6' if args.timezone=='local' else 'UTC')+')', ylabel=ylabel, xlim=(0,24), xticks=np.arange(0,25,2))
         ax.grid(alpha=.25)
         fig.tight_layout(); fig.savefig(out/name,dpi=180); plt.close(fig)
-    mu = mat.mean().to_numpy(); sd = mat.std(ddof=1).to_numpy()
+    mu = np.asarray(mat.mean(axis=0))
+    sd = np.asarray(mat.std(axis=0, ddof=1))
     def profiles(ax):
         ax.plot(x, mat.to_numpy().T, alpha=.045, color='gray', linewidth=.6)
         ax.plot(x,mu,label='Mean',color='tab:blue',linewidth=2)

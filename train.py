@@ -10,6 +10,7 @@ from pathlib import Path
 from statistics import mean
 from typing import Dict, List
 
+import numpy as np
 import torch
 from tqdm import tqdm, trange
 
@@ -125,6 +126,9 @@ def main() -> None:
     if args.action_head is not None:
         cfg.model.action_head = args.action_head
     set_seed(cfg.training.seed)
+    instance_rng = (
+        np.random.default_rng(cfg.training.seed) if cfg.instance.rng_mode == "stream" else None
+    )
     device = resolve_device(cfg.training.device)
     output = Path(args.output)
     policy = build_policy(cfg).to(device)
@@ -132,6 +136,11 @@ def main() -> None:
     start_update = 0
     if args.resume:
         checkpoint = torch.load(args.resume, map_location=device, weights_only=False)
+        instance_rng_state = checkpoint.get("instance_rng_state")
+        if (instance_rng is None) != (instance_rng_state is None):
+            raise ValueError("断点的实例采样方式与当前配置不同。请使用原训练的 config.json。")
+        if instance_rng is not None:
+            instance_rng.bit_generator.state = instance_rng_state
         trainer.load_state_dict(checkpoint["trainer"], load_optimizer=True)
         start_update = int(checkpoint.get("update", 0))
 
@@ -167,12 +176,15 @@ def main() -> None:
     total_updates = cfg.training.updates
     progress = trange(start_update + 1, total_updates + 1, desc="PPO updates", dynamic_ncols=True)
     for update in progress:
-        # rollout_episodes 现在就是同步并行环境数 B。实体数量与网格数固定，
-        # 但每个子环境仍独立随机化布局、风和告警；seed 保证 resume 可复现。
+        # 并行环境按固定顺序从独立于策略的随机数流取样。旧实验按原公式
+        # 派生每个实例的种子，以便续训时继续使用预期的实例序列。
         envs = []
         for episode_idx in range(cfg.training.rollout_episodes):
-            seed = cfg.training.seed + update * 100_003 + episode_idx
-            instance = generate_instance(cfg, seed=seed)
+            if instance_rng is None:
+                seed = cfg.training.seed + update * 100_003 + episode_idx
+                instance = generate_instance(cfg, seed=seed)
+            else:
+                instance = generate_instance(cfg, rng=instance_rng)
             envs.append(WindFarmEnv(instance, cfg))
         rollout_started = time.perf_counter()
         rollout_progress = tqdm(
@@ -262,6 +274,8 @@ def main() -> None:
             print(json.dumps(record, ensure_ascii=False), flush=True)
         if update % cfg.training.checkpoint_interval == 0 or update == total_updates:
             payload = {"update": update, "trainer": trainer.state_dict(), "config": cfg.to_dict()}
+            if instance_rng is not None:
+                payload["instance_rng_state"] = instance_rng.bit_generator.state
             torch.save(payload, output / f"checkpoint_{update:06d}.pt")
             torch.save(payload, output / "latest.pt")
 

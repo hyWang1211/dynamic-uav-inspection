@@ -350,7 +350,7 @@ class _AutoregressivePointerPolicy(nn.Module, ABC, Generic[_Candidates]):
         turbine, uav, nest, glob, memory = self.encoder.forward_batch(
             observations, self.device
         )
-        value = self.value_head(glob).squeeze(-1)
+        value: Tensor = self.value_head(glob).squeeze(-1)
         zero_vector = value.new_zeros(batch_size)
         if critic_only:
             return BatchedPolicyOutput(

@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, TypeVar
 
 import yaml
 
@@ -55,6 +55,7 @@ class InstanceConfig:
     # 新实例统一使用二维圆盘内的独立随机坐标；旧布局名仅为复现实验保留。
     layout: str = "random"
     field_radius: float = 3_000.0
+    rng_mode: str = "stream"
     # 旧实例的独立随机告警概率。启用 blade_failure 时，告警由叶片状态生成。
     alert_probability: float = 0.35
     # 旧版二维 OU 风的参数，用于复现没有 wind 配置段的历史实验。
@@ -226,6 +227,8 @@ class ExperimentConfig:
             raise ValueError(
                 "layout 必须为 random；mixed/uniform/clustered/grid 仅用于复现旧实验。"
             )
+        if i.rng_mode not in {"stream", "per_episode"}:
+            raise ValueError("instance.rng_mode 必须为 stream 或 per_episode。")
         if m.action_head not in {"hierarchical", "flat"}:
             raise ValueError("model.action_head 必须为 hierarchical 或 flat。")
         if m.hierarchical_pointer_mode not in {"shared", "separate"}:
@@ -239,12 +242,11 @@ class ExperimentConfig:
         return asdict(self)
 
 
-def _merge_dataclass(cls: type, values: Dict[str, Any] | None):
-    values = dict(values or {})
-    # YAML 会把 tuple 读成 list；数据类允许传入，但这里恢复不可变语义。
-    if cls is DecisionConfig and "wait_slots" in values:
-        values["wait_slots"] = tuple(values["wait_slots"])
-    return cls(**values)
+_ConfigT = TypeVar("_ConfigT")
+
+
+def _merge_dataclass(cls: type[_ConfigT], values: Dict[str, Any] | None) -> _ConfigT:
+    return cls(**(values or {}))
 
 
 def load_config(path: str | Path) -> ExperimentConfig:
@@ -253,13 +255,20 @@ def load_config(path: str | Path) -> ExperimentConfig:
         raw = yaml.safe_load(handle) or {}
     wind_values = raw.get("wind")
     blade_failure_values = raw.get("blade_failure")
+    decision_values = dict(raw.get("decision") or {})
+    # YAML 会把 tuple 读成 list；在构造决策配置前恢复不可变的等待档位。
+    if "wait_slots" in decision_values:
+        decision_values["wait_slots"] = tuple(decision_values["wait_slots"])
+    instance_values = dict(raw.get("instance") or {})
+    # 老配置按回合编号派生种子，缺少该字段时保留历史实例序列。
+    instance_values.setdefault("rng_mode", "per_episode")
     model_values = dict(raw.get("model") or {})
     # 此字段加入前保存的配置对应旧版共享指针及其 checkpoint 参数名。
     model_values.setdefault("hierarchical_pointer_mode", "shared")
     cfg = ExperimentConfig(
         physics=_merge_dataclass(PhysicsConfig, raw.get("physics")),
-        decision=_merge_dataclass(DecisionConfig, raw.get("decision")),
-        instance=_merge_dataclass(InstanceConfig, raw.get("instance")),
+        decision=_merge_dataclass(DecisionConfig, decision_values),
+        instance=_merge_dataclass(InstanceConfig, instance_values),
         model=_merge_dataclass(ModelConfig, model_values),
         training=_merge_dataclass(TrainingConfig, raw.get("training")),
         evaluation=_merge_dataclass(EvaluationConfig, raw.get("evaluation")),

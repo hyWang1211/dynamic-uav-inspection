@@ -40,7 +40,9 @@ def main():
     (out/'wind_raw.csv').write_text(raw,encoding='utf-8')
     w=pd.read_csv(io.StringIO('\n'.join(lines[idx:])))
     w.columns=w.columns.str.strip(); speed=next(c for c in w if c.lower().startswith('wind speed')); direction=next(c for c in w if c.lower().startswith('wind direction'))
-    ts=pd.to_datetime(w[['Year','Month','Day','Hour','Minute']].rename(columns=str.lower),utc=True)
+    time_columns = ['Year', 'Month', 'Day', 'Hour', 'Minute']
+    time_frame = w[time_columns].set_axis(pd.Index(name.lower() for name in time_columns), axis="columns")
+    ts = pd.to_datetime(time_frame, utc=True)
     w=pd.DataFrame({'timestamp_utc':ts,'wind_speed_m_s':pd.to_numeric(w[speed]),'wind_direction_from_deg':pd.to_numeric(w[direction])}).sort_values('timestamp_utc')
     expected=pd.date_range(f'{a.year}-01-01',f'{a.year+1}-01-01',freq='5min',inclusive='left',tz='UTC')
     if not pd.DatetimeIndex(w.timestamp_utc).equals(expected): raise ValueError('Unexpected time coverage, duplicate or missing timestamps; inspect wind_raw.csv')

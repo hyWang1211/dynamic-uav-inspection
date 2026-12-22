@@ -75,11 +75,13 @@ def kmedoids(d, k, seed=42, restarts=20, max_iter=100):
             med[swap[0]] = swap[1]
         score = d[:,med].min(axis=1).sum()
         if best is None or score < best[0]: best=(score,med.copy())
-    med = best[1]
+    if best is None:
+        raise ValueError("At least one K-medoids restart is required.")
+    score, med = best
     labels = assign(d,med)
     order = np.argsort(-np.bincount(labels,minlength=k),kind='stable')
     med = med[order]
-    return med, assign(d,med), best[0]
+    return med, assign(d,med), score
 
 
 def silhouette(d, labels):

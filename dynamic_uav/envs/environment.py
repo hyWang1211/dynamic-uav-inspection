@@ -228,16 +228,26 @@ class WindFarmEnv:
                 turbine.status = TurbineStatus.PENDING_EMERGENCY
             elif turbine.status == TurbineStatus.LOCKED and turbine.visit_kind == "normal":
                 # R1：UAV 已在途中。保持锁定和航线，只把到达后的服务升级。
+                assigned_id = turbine.assigned_uav
+                if assigned_id is None:
+                    raise RuntimeError("锁定的风机缺少已分配的 UAV。")
+                assigned = self.uavs[assigned_id]
+                arrival_time = assigned.arrival_time
+                if arrival_time is None:
+                    raise RuntimeError("前往锁定风机的 UAV 缺少到达时刻。")
                 turbine.visit_kind = "emergency"
-                assigned = self.uavs[turbine.assigned_uav]  # type: ignore[index]
-                assigned.epsilon = float(assigned.arrival_time) + self.p.emergency_service_time
+                assigned.epsilon = arrival_time + self.p.emergency_service_time
             elif turbine.status == TurbineStatus.SERVICING and turbine.visit_kind == "normal":
                 # R2：常规服务不中断，总结束时刻改为 sigma_N + s_E。
+                assigned_id = turbine.assigned_uav
+                normal_start = turbine.normal_service_start
+                if assigned_id is None or normal_start is None:
+                    raise RuntimeError("正在常规服务的风机缺少 UAV 或服务开始时刻。")
+                service_end = normal_start + self.p.emergency_service_time
                 turbine.visit_kind = "emergency"
-                turbine.alert_response_start = turbine.normal_service_start
-                turbine.service_end = float(turbine.normal_service_start) + self.p.emergency_service_time
-                assigned = self.uavs[turbine.assigned_uav]  # type: ignore[index]
-                assigned.epsilon = float(turbine.service_end)
+                turbine.alert_response_start = normal_start
+                turbine.service_end = service_end
+                self.uavs[assigned_id].epsilon = service_end
         else:
             # R3：常规访问已经完成，告警创建一次新的紧急访问。
             turbine.status = TurbineStatus.PENDING_EMERGENCY
@@ -334,8 +344,12 @@ class WindFarmEnv:
         if uav.mode == UavMode.FLY:
             if uav.returning_to_nest:
                 return self.instance.nest_position.copy(), remaining, self.p.battery_capacity
-            turbine = self.turbines[uav.target_turbine]  # type: ignore[index]
-            remaining_flight = max(0.0, float(uav.arrival_time) - self.time)
+            target = uav.target_turbine
+            arrival_time = uav.arrival_time
+            if target is None or arrival_time is None:
+                raise RuntimeError("飞行中的巡检 UAV 缺少目标风机或到达时刻。")
+            turbine = self.turbines[target]
+            remaining_flight = max(0.0, arrival_time - self.time)
             remaining_service = self._service_duration(turbine)
             battery = uav.battery - self.p.flight_power * remaining_flight - self.p.hover_power * remaining_service
             return turbine.position.copy(), remaining, max(0.0, battery)

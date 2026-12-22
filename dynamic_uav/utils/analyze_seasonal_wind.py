@@ -24,7 +24,8 @@ def statistics(daily):
     s['direction_n_days'] = g.sin_theta.count()
     s['direction_circular_variance'] = (1-r).where(s.direction_n_days >= 2)
     s['direction_mean_deg'] = (np.degrees(np.arctan2(q,c)) % 360).where(r > 1e-12)
-    s.insert(0,'time',[f'{m//60:02d}:{m%60:02d}' for m in s.index])
+    time_labels = np.asarray([f'{m//60:02d}:{m%60:02d}' for m in s.index])
+    s.insert(0, 'time', time_labels)
     return s
 
 def main():
@@ -42,15 +43,16 @@ def main():
     df['time'] = pd.to_datetime(df.timestamp_utc,utc=True,errors='coerce')
     df[cols] = df[cols].apply(pd.to_numeric,errors='coerce').replace([np.inf,-np.inf],np.nan)
     df = df.dropna(subset=['time']+cols)
-    df = df[df.wind_speed_m_s >= 0].sort_values('time').drop_duplicates('time').copy()
+    df = df.loc[df['wind_speed_m_s'] >= 0].sort_values('time').drop_duplicates('time').copy()
     df['time'] += pd.Timedelta(hours=a.utc_offset)
     df['date'] = df.time.dt.normalize()
     minute = df.time.dt.hour*60 + df.time.dt.minute
     df['slot'] = minute//a.interval*a.interval
-    df = df[(minute%5==0)&(df.time.dt.second==0)&(df.time.dt.microsecond==0)&(df.time.dt.nanosecond==0)].copy()
+    aligned = (minute % 5 == 0) & (df.time.dt.second == 0) & (df.time.dt.microsecond == 0) & (df.time.dt.nanosecond == 0)
+    df = df.loc[aligned].copy()
     counts = df.groupby('date').size()
-    valid = counts[counts==288].index
-    df = df[df.date.isin(valid)]
+    valid = counts.index[counts.to_numpy() == 288]
+    df = df.loc[df['date'].isin(valid.tolist())]
     if len(valid)<2: raise ValueError('At least two complete days required.')
     daily = df.groupby(['date','slot'])[['wind_speed_m_s','u_east_m_s','v_north_m_s']].mean().reset_index()
     daily = daily.rename(columns=dict(zip([cols[0],cols[2],cols[3]],['speed','u','v'])))

@@ -9,6 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 from statistics import mean
 
+import numpy as np
 import torch
 from tqdm import tqdm, trange
 
@@ -102,8 +103,13 @@ def evaluate_episode(
 def main() -> None:
     args = parse_args()
     cfg = load_config(args.config)
-    set_seed(cfg.training.seed + 1_000_000)
+    evaluation_seed = cfg.training.seed + 1_000_000
+    set_seed(evaluation_seed)
+    instance_rng = (
+        np.random.default_rng(evaluation_seed) if cfg.instance.rng_mode == "stream" else None
+    )
     deterministic = bool(cfg.evaluation.deterministic and not args.stochastic)
+    select_actions: Callable[[WindFarmEnv, Observation], list[Action]]
     if args.baseline is None:
         device = resolve_device(cfg.training.device)
         policy = build_policy(cfg).to(device)
@@ -112,8 +118,10 @@ def main() -> None:
         trainer.load_state_dict(checkpoint["trainer"], load_optimizer=False)
         policy.eval()
 
-        def select_actions(_env: WindFarmEnv, observation: Observation) -> list[Action]:
+        def select_policy_actions(_env: WindFarmEnv, observation: Observation) -> list[Action]:
             return policy.act(observation, deterministic=deterministic).actions
+
+        select_actions = select_policy_actions
     else:
         select_actions = BASELINES[args.baseline]
 
@@ -128,12 +136,18 @@ def main() -> None:
         raise ValueError("--snapshot-dpi 必须为正。")
     rows = []
     for episode in trange(episodes, desc="Evaluation", dynamic_ncols=True):
-        seed = cfg.training.seed + 1_000_000 + episode
-        instance = generate_instance(cfg, seed=seed)
+        if instance_rng is None:
+            seed = evaluation_seed + episode
+            instance = generate_instance(cfg, seed=seed)
+            seed_info = {"seed": seed}
+        else:
+            instance = generate_instance(cfg, rng=instance_rng)
+            # 流种子与回合编号一起标识实例，可用于不同策略的配对比较。
+            seed_info = {"stream_seed": evaluation_seed}
         env = WindFarmEnv(instance, cfg)
         snapshot_dir = output / f"episode_{episode:03d}_frames" if episode == args.snapshot_episode else None
         metrics = evaluate_episode(select_actions, env, snapshot_dir, args.snapshot_dpi)
-        row = {"episode": episode, "seed": seed, **metrics}
+        row = {"episode": episode, **seed_info, **metrics}
         rows.append(row)
         if episode < cfg.evaluation.plot_episodes:
             plot_routes(env, output / f"route_{episode:03d}.png", title=f"Episode {episode}")

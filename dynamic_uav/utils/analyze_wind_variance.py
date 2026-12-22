@@ -25,7 +25,7 @@ def main():
     df[cols] = df[cols].apply(pd.to_numeric, errors='coerce')
     df[cols] = df[cols].replace([np.inf, -np.inf], np.nan)
     df = df.dropna(subset=['time'] + cols)
-    df = df[df['wind_speed_m_s'] >= 0].copy()
+    df = df.loc[df['wind_speed_m_s'] >= 0].copy()
     df = df.sort_values('time').drop_duplicates('time')
     df['time'] = df['time'] + pd.Timedelta(hours=args.utc_offset)
     df['date'] = df['time'].dt.date
@@ -33,10 +33,10 @@ def main():
     df['slot'] = minute // args.interval * args.interval
     # Only complete days: exclude partial days and days with missing observations.
     aligned = (minute % 5 == 0) & (df['time'].dt.second == 0) & (df['time'].dt.microsecond == 0)
-    df = df[aligned].copy()
+    df = df.loc[aligned].copy()
     counts = df.groupby('date').size()
-    valid_days = counts[counts == 288].index
-    df = df[df['date'].isin(valid_days)].copy()
+    valid_days = counts.index[counts.to_numpy() == 288]
+    df = df.loc[df['date'].isin(valid_days.tolist())].copy()
     if len(valid_days) < 2:
         raise ValueError('At least two complete days of 5-minute data are required.')
 
@@ -44,10 +44,12 @@ def main():
     daily = df.groupby(['date', 'slot'])[['wind_speed_m_s', 'u_east_m_s', 'v_north_m_s']].mean().reset_index()
     daily = daily.rename(columns={'wind_speed_m_s': 'speed', 'u_east_m_s': 'u', 'v_north_m_s': 'v'})
     # Direction of the mean wind vector, excluding calm/near-zero vectors.
-    magnitude = np.hypot(daily['u'], daily['v'])
-    theta = np.arctan2(-daily['u'], -daily['v'])
-    daily['sin_theta'] = np.sin(theta).where(magnitude > 1e-6)
-    daily['cos_theta'] = np.cos(theta).where(magnitude > 1e-6)
+    east = daily['u'].to_numpy()
+    north = daily['v'].to_numpy()
+    magnitude = np.hypot(east, north)
+    theta = np.arctan2(-east, -north)
+    daily['sin_theta'] = np.where(magnitude > 1e-6, np.sin(theta), np.nan)
+    daily['cos_theta'] = np.where(magnitude > 1e-6, np.cos(theta), np.nan)
 
     g = daily.groupby('slot')
     stats = pd.DataFrame(index=g.size().index)
@@ -58,12 +60,14 @@ def main():
         stats[f'{col}_std'] = g[col].std(ddof=1)
     stats['vector_variance'] = stats['u_variance'] + stats['v_variance']
     stats['vector_std'] = np.sqrt(stats['vector_variance'])
-    s, c = g['sin_theta'].mean(), g['cos_theta'].mean()
+    s, c = g['sin_theta'].mean().to_numpy(), g['cos_theta'].mean().to_numpy()
     R = np.hypot(s, c).clip(0, 1)
     stats['direction_n_days'] = g['sin_theta'].count()
-    stats['direction_circular_variance'] = (1 - R).where(stats['direction_n_days'] >= 2)
-    stats['direction_mean_deg'] = (np.degrees(np.arctan2(s, c)) % 360).where(R > 1e-12)
-    stats.insert(0, 'time', [f'{m//60:02d}:{m%60:02d}' for m in stats.index])
+    valid_direction = stats['direction_n_days'].to_numpy() >= 2
+    stats['direction_circular_variance'] = np.where(valid_direction, 1 - R, np.nan)
+    stats['direction_mean_deg'] = np.where(R > 1e-12, np.degrees(np.arctan2(s, c)) % 360, np.nan)
+    time_labels = np.asarray([f'{m//60:02d}:{m%60:02d}' for m in stats.index])
+    stats.insert(0, 'time', time_labels)
     stats.to_csv(out / 'time_slot_statistics.csv', index=False)
     stats.sort_values('vector_variance').to_csv(out / 'ranked_by_vector_variance.csv', index=False)
 

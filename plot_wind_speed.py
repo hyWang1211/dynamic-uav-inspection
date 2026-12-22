@@ -36,7 +36,7 @@ def main() -> None:
     axis.plot(time_minutes, wind_speeds, color="#0369a1", linewidth=1.5, label="Simulated wind speed")
     if instance.forecast_wind_series is None:
         axis.axhline(
-            np.linalg.norm(instance.expected_wind),
+            float(np.linalg.norm(instance.expected_wind)),
             color="#64748b",
             linestyle="--",
             label="Reference wind speed",

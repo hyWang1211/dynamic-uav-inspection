@@ -5,7 +5,6 @@ from __future__ import annotations
 import copy
 import math
 from dataclasses import dataclass
-from typing import Optional
 
 import numpy as np
 
@@ -34,7 +33,7 @@ class WindFarmInstance:
     alert_times: np.ndarray
     expected_wind: np.ndarray
     wind_series: np.ndarray
-    seed: int
+    seed: int | None  # 单独生成实例时的种子，连续随机数流生成的实例为 None
     # 与真实风使用同一时间网格。只有预估序列可以作为未来风信息使用。
     forecast_wind_series: np.ndarray | None = None
     # 用于评估分解。每台风机记录 soft/hard/none，旧随机告警实例为 None。
@@ -225,15 +224,26 @@ def _sample_forecast_wind(
     return forecast, actual
 
 
-def generate_instance(cfg: ExperimentConfig, seed: Optional[int] = None) -> WindFarmInstance:
+def generate_instance(
+    cfg: ExperimentConfig,
+    seed: int | None = None,
+    *,
+    rng: np.random.Generator | None = None,
+) -> WindFarmInstance:
     """生成随机实例，但使用配置级的固定总时域与网格数。
 
     用户直接给定 ``T_max = task_horizon_hours * 3600`` 和
     ``N_max = num_time_grids``，再由 ``delta_t = T_max / N_max`` 唯一确定
     决策网格间隔。同一配置下的所有实例共用这组时间参数。
+
+    训练和评估可以传入已初始化的随机数流，直接从其当前位置取样。
+    单独画图和复现历史实例时，可指定单个实例的种子。
     """
-    seed = cfg.training.seed if seed is None else int(seed)
-    rng = np.random.default_rng(seed)
+    if rng is None:
+        seed = cfg.training.seed if seed is None else int(seed)
+        rng = np.random.default_rng(seed)
+    elif seed is not None:
+        raise ValueError("生成实例时只能指定 seed 或 rng 其中之一。")
     ic, pc, dc = cfg.instance, cfg.physics, cfg.decision
     # 实体数量固定，使不同并行环境可以直接堆叠为 [B, N, ...] 和
     # [B, M, ...]，而无需对风机或 UAV 做额外 padding。
