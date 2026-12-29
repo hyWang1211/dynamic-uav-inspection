@@ -1,12 +1,12 @@
 physics:
   # air_speed: 15.0
   air_speed: 15.0
-  max_wind_speed: 13.5 # v4.2 §1.6：风速中心 + 振幅 + 扰动上限
+  max_wind_speed: 0.0 # 无风实验的返航与能量校验也使用零风速上界，原值 13.5 m/s
   # flight_power: 220.0
   flight_power: 800.0
   # hover_power: 180.0
   hover_power: 750.0
-  # 5 km 最坏逆风往返、紧急服务和安全储备合计约需 5.626 MJ。
+  # 保留有风实验的电池容量，以便复用同一组无人机参数。
   battery_capacity: 5700000.0 # J
   normal_service_time: 120.0
   emergency_service_time: 240.0
@@ -33,33 +33,36 @@ instance:
   layout: random
   field_radius: 5000.0 # m
   rng_mode: stream # 用 training.seed 初始化一次，之后连续生成不同的实例
+  alert_probability: 0.35 # 无风实验中，每台风机独立生成一次随机告警的概率
 
 wind:
-  # 一个任务时域内，预估风速走一个余弦周期，预估风向走一个正弦周期。
-  speed_center: 8.0 # m/s
-  speed_amplitude: 4.0 # m/s
+  # 风速中心值、振幅和扰动上限全部归零，使预估风和实际风始终为零。
+  speed_center: 0.0 # 原值 8.0 m/s
+  speed_amplitude: 0.0 # 原值 4.0 m/s
   direction_center_deg: 180.0
   direction_amplitude_deg: 30.0
   # 平稳标准差描述 tanh 映射前的 OU 隐变量，映射后扰动受对应上限约束。
-  speed_noise_limit: 1.5 # m/s
-  speed_stationary_std: 0.6 # m/s
+  speed_noise_limit: 0.0 # 原值 1.5 m/s
+  speed_stationary_std: 0.0 # 原值 0.6 m/s
   direction_noise_limit_deg: 10.0
   direction_stationary_std_deg: 4.0
   correlation_time_seconds: 600.0
 
-blade_failure:
-  # 合成实例中的等效参数。每台风机的首次软/硬失效触发一次告警。
-  reference_wind_speed: 10.0 # m/s，Gamma 退化载荷的参考风速
-  yaw_time_constant_seconds: 180.0 # 机舱朝向跟随实际风向的时间常数
-  soft_crosswind_weight: 2.0 # 软损伤中的横风权重
-  hard_crosswind_weight: 1.5 # 瞬时超载中的横风权重；两项均为 1 可做风向消融
-  base_damage_rate: 0.0075 # 1/s，Gamma 形状的基础增长率
-  damage_scale: 0.02 # Gamma 尺度，和形状参数一起决定损伤增量
-  damage_rate_log_std: 0.2 # 个体退化率乘子的对数标准差
-  initial_damage_alpha: 2.5 # 初始归一化损伤 ~ Beta(alpha, beta)
-  initial_damage_beta: 3.0
-  undamaged_wind_limit: 23.0 # m/s，无损叶片的等效耐受风速
-  strength_decay: 0.55 # 剩余耐受风速随归一化损伤线性衰减
+# 零风下叶片风载为零，因此使用已有的独立随机告警，继续生成紧急任务。
+blade_failure: null
+# 恢复有风实验时，用下面这段配置替换上面的 blade_failure: null。
+# blade_failure:
+#   reference_wind_speed: 10.0
+#   yaw_time_constant_seconds: 180.0
+#   soft_crosswind_weight: 2.0
+#   hard_crosswind_weight: 1.5
+#   base_damage_rate: 0.0075
+#   damage_scale: 0.02
+#   damage_rate_log_std: 0.2
+#   initial_damage_alpha: 2.5
+#   initial_damage_beta: 3.0
+#   undamaged_wind_limit: 23.0
+#   strength_decay: 0.55
 
 model:
   action_head: hierarchical # 单一共享指针消融可通过 --action-head flat 启用
