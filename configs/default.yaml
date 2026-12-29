@@ -17,7 +17,7 @@ physics:
 decision:
   task_horizon_hours: 2.0 # 总任务时域 T_max（小时）
   num_time_grids: 240 # 固定决策网格数 N_max；此时 delta_t=2*3600/240=30 秒
-  wait_slots: [1, 2, 4, 8, 16] #决定等待时间槽位
+  wait_slots: [1] # 主动等待 1 个决策网格，默认 30 秒
   alert_horizon_ratio: 0.7 #决定告警期截止时刻 H
   lateness_weight: 2.0 #决定延迟惩罚权重
   # 常规任务累计等待权重：任务每延迟一秒开始服务都会产生代价；
