@@ -33,7 +33,7 @@ instance:
   layout: random
   field_radius: 5000.0 # m
   rng_mode: stream # 用 training.seed 初始化一次，之后连续生成不同的实例
-  alert_probability: 0.35 # 无风实验中，每台风机独立生成一次随机告警的概率
+  alert_probability: 0.0 # 暂停随机告警，每台风机只有一次常规巡检；恢复随机告警时可设为 0.35
 
 wind:
   # 风速中心值、振幅和扰动上限全部归零，使预估风和实际风始终为零。
@@ -48,7 +48,7 @@ wind:
   direction_stationary_std_deg: 4.0
   correlation_time_seconds: 600.0
 
-# 零风下叶片风载为零，因此使用已有的独立随机告警，继续生成紧急任务。
+# 关闭叶片失效告警；配合 alert_probability: 0.0，默认实验只生成常规巡检。
 blade_failure: null
 # 恢复有风实验时，用下面这段配置替换上面的 blade_failure: null。
 # blade_failure:
